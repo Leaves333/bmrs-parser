@@ -1,0 +1,8 @@
+# isl: a -> b / b_
+# output labels are `a` and `b` (the function names are a'/b')
+# comments and blank lines are ignored
+bba, bbb
+abca, abba
+b, b
+a, a
+bbb, bbb

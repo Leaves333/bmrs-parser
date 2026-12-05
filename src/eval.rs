@@ -57,6 +57,38 @@ pub enum EvalError {
     },
 }
 
+/// user-facing rendering: positions are one-indexed, matching the truth table
+/// columns (`Value::Pos` also displays one-indexed).
+impl fmt::Display for EvalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EvalError::TypeError(msg) => write!(f, "type error: {msg}"),
+            EvalError::NameConflict(msg) => write!(f, "name conflict: {msg}"),
+            EvalError::UnboundVariable(name) => write!(f, "unbound variable: {name}"),
+            EvalError::UnboundFunction(name) => write!(f, "unbound function: {name}"),
+            EvalError::ArityMismatch {
+                function,
+                expected,
+                got,
+            } => write!(
+                f,
+                "arity mismatch: {function} expects {expected} argument(s), got {got}"
+            ),
+            EvalError::OutOfRange(msg) => write!(f, "out of range: {msg}"),
+            EvalError::Recursion(msg) => write!(f, "recursion error: {msg}"),
+            EvalError::NoOutputPhoneme { pos } => {
+                write!(f, "no output phoneme defined at position {}", pos + 1)
+            }
+            EvalError::AmbiguousOutputPhoneme { pos, labels } => write!(
+                f,
+                "ambiguous output at position {}: several defs are true: {}",
+                pos + 1,
+                labels.join(", ")
+            ),
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Entry {
     User(Def),
@@ -87,9 +119,14 @@ impl Env {
         env.function_table.insert("S".into(), Entry::Successor);
         env.function_table.insert("P".into(), Entry::Predecessor);
 
-        // insert issymbol functions for each char
-        for c in alphabet {
-            env.function_table.insert((*c).into(), Entry::IsSymbol(*c));
+        // insert issymbol functions for each char in the input alphabet, plus
+        // every single-char symbol the program references. A program may test
+        // for symbols that don't occur in the current input word; those
+        // predicates are simply false everywhere instead of unbound.
+        for c in alphabet.iter().copied().chain(referenced_symbols(defs)) {
+            env.function_table
+                .entry(c.to_string())
+                .or_insert(Entry::IsSymbol(c));
         }
 
         // insert user defs
@@ -156,6 +193,46 @@ impl StringModel {
     }
 }
 
+/// collects every single-char function name referenced by the program's
+/// definitions — these are the `is symbol` predicates the program may call.
+/// `S` and `P` are excluded; they are always bound as successor/predecessor.
+fn referenced_symbols(defs: &Vec<Def>) -> Vec<char> {
+    fn walk(expr: &Expr, out: &mut Vec<char>) {
+        match expr {
+            Expr::IfThenElse {
+                if_clause,
+                then_clause,
+                else_clause,
+            } => {
+                walk(if_clause, out);
+                walk(then_clause, out);
+                walk(else_clause, out);
+            }
+            Expr::Application { function, args } => {
+                let mut chars = function.chars();
+                if let (Some(c), None) = (chars.next(), chars.next()) {
+                    if c != 'S' && c != 'P' && !out.contains(&c) {
+                        out.push(c);
+                    }
+                }
+                args.iter().for_each(|a| walk(a, out));
+            }
+            Expr::And { lhs, rhs } | Expr::Or { lhs, rhs } => {
+                walk(lhs, out);
+                walk(rhs, out);
+            }
+            Expr::Not { exp } => walk(exp, out),
+            Expr::Variable(_) | Expr::Bool(_) => {}
+        }
+    }
+
+    let mut out = Vec::new();
+    for def in defs {
+        walk(&def.expr, &mut out);
+    }
+    out
+}
+
 fn is_symbol_fn(pos: Value, target: char, model: &StringModel) -> Result<Value, EvalError> {
     match pos {
         Value::Bool(_) => Err(EvalError::TypeError(
@@ -163,7 +240,10 @@ fn is_symbol_fn(pos: Value, target: char, model: &StringModel) -> Result<Value, 
         )),
         Value::Pos(i) => match model.chars.get(i) {
             Some(c) => Ok(Value::Bool(*c == target)),
-            None => Err(EvalError::OutOfRange(format!("index {i} is out of range!"))),
+            None => Err(EvalError::OutOfRange(format!(
+                "index {} is out of range!",
+                i + 1
+            ))),
         },
         Value::LeftFish => Ok(Value::Bool(false)),
         Value::RightFish => Ok(Value::Bool(false)),
@@ -425,6 +505,38 @@ mod tests {
     use crate::parser::DefKind;
     use crate::test_util::{and, app, def, ite, lit, not, or, tdef, var};
 
+    #[test]
+    fn display_renders_positions_one_indexed() {
+        let e = EvalError::NoOutputPhoneme { pos: 0 };
+        assert_eq!(e.to_string(), "no output phoneme defined at position 1");
+
+        let e = EvalError::AmbiguousOutputPhoneme {
+            pos: 2,
+            labels: vec!["a".into(), "b".into()],
+        };
+        assert_eq!(
+            e.to_string(),
+            "ambiguous output at position 3: several defs are true: a, b"
+        );
+    }
+
+    #[test]
+    fn display_renders_other_variants() {
+        assert_eq!(
+            EvalError::UnboundFunction("qq".into()).to_string(),
+            "unbound function: qq"
+        );
+        assert_eq!(
+            EvalError::ArityMismatch {
+                function: "f".into(),
+                expected: 1,
+                got: 2,
+            }
+            .to_string(),
+            "arity mismatch: f expects 1 argument(s), got 2"
+        );
+    }
+
     // NOTE: these are *unit* tests for the evaluator. They build `Expr`/`Def`
     // trees directly (via `crate::test_util`) instead of lexing + parsing source,
     // so the evaluator is tested independently of the lexer/parser. The end-to-end
@@ -532,7 +644,10 @@ mod tests {
         // positions are char indices, so they advance the same over "日本語"
         assert_eq!(ok_body(app("S", vec![var("x")]), "日本語", 0), p(1));
         assert_eq!(ok_body(app("P", vec![var("x")]), "日本語", 2), p(1));
-        assert_eq!(ok_body(app("S", vec![var("x")]), "日本語", 2), Value::RightFish);
+        assert_eq!(
+            ok_body(app("S", vec![var("x")]), "日本語", 2),
+            Value::RightFish
+        );
     }
 
     #[test]
@@ -620,12 +735,28 @@ mod tests {
 
     #[test]
     fn unbound_function() {
+        // multi-char names have no builtin fallback, so they stay unbound
         assert_err!(
-            vec![def("f", &["x"], app("q", vec![var("x")]))],
+            vec![def("f", &["x"], app("qq", vec![var("x")]))],
             "f",
             "ab",
             0,
             UnboundFunction
+        );
+    }
+
+    #[test]
+    fn single_char_symbol_missing_from_the_word_is_false() {
+        // `q` never occurs in the input word, but a single-char name is an
+        // `is symbol` predicate: it is bound and simply false everywhere
+        assert_eq!(
+            ok_at(
+                &vec![def("f", &["x"], app("q", vec![var("x")]))],
+                "f",
+                "ab",
+                0
+            ),
+            F
         );
     }
 
@@ -983,7 +1114,7 @@ mod tests {
     #[test]
     fn and_evaluates_rhs_when_lhs_true() {
         assert_err!(
-            vec![def("f", &["x"], and(lit(true), app("q", vec![var("x")])))],
+            vec![def("f", &["x"], and(lit(true), app("qq", vec![var("x")])))],
             "f",
             "ab",
             0,
@@ -994,7 +1125,7 @@ mod tests {
     #[test]
     fn or_evaluates_rhs_when_lhs_false() {
         assert_err!(
-            vec![def("f", &["x"], or(lit(false), app("q", vec![var("x")])))],
+            vec![def("f", &["x"], or(lit(false), app("qq", vec![var("x")])))],
             "f",
             "ab",
             0,
