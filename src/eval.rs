@@ -508,6 +508,33 @@ mod tests {
         assert_eq!(ok_body(app("a", vec![var("x")]), "ab", 1), F);
     }
 
+    // --- unicode models ---
+
+    #[test]
+    fn string_model_len_counts_chars_not_bytes() {
+        // "日本語" is 3 chars but 9 bytes
+        assert_eq!(StringModel::new("日本語").len(), 3);
+        assert_eq!(StringModel::new("あい").len(), 2);
+        assert_eq!(StringModel::new("").len(), 0);
+    }
+
+    #[test]
+    fn symbol_predicates_read_unicode_words() {
+        // word "あい": pos 0 is あ, pos 1 is い
+        assert_eq!(ok_body(app("あ", vec![var("x")]), "あい", 0), T);
+        assert_eq!(ok_body(app("あ", vec![var("x")]), "あい", 1), F);
+        assert_eq!(ok_body(app("い", vec![var("x")]), "あい", 1), T);
+        assert_eq!(ok_body(app("い", vec![var("x")]), "あい", 0), F);
+    }
+
+    #[test]
+    fn successor_and_predecessor_over_unicode_word() {
+        // positions are char indices, so they advance the same over "日本語"
+        assert_eq!(ok_body(app("S", vec![var("x")]), "日本語", 0), p(1));
+        assert_eq!(ok_body(app("P", vec![var("x")]), "日本語", 2), p(1));
+        assert_eq!(ok_body(app("S", vec![var("x")]), "日本語", 2), Value::RightFish);
+    }
+
     #[test]
     fn successor_and_predecessor() {
         assert_eq!(ok_body(app("S", vec![var("x")]), "ab", 0), p(1));

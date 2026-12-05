@@ -1,14 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::eval::{CacheKey, EvalError, StringModel, Value};
 use crate::parser::{DefKind, Program};
 
 /// column width of the printed table
 const COL_WIDTH: usize = 3;
 
-/// render `s` centered in `COL_WIDTH` columns
+/// render `s` centered in `width` display columns
 fn center(s: &str) -> String {
-    let pad = COL_WIDTH.saturating_sub(s.chars().count());
+    let pad = COL_WIDTH.saturating_sub(s.width());
     " ".repeat(pad.div_ceil(2)) + s + &" ".repeat(pad / 2)
 }
 
@@ -134,11 +136,12 @@ impl Table {
         debug_rows.sort_by(|a, b| a.0.cmp(&b.0));
         output_rows.sort_by(|a, b| a.0.cmp(&b.0));
 
-        // shared name-column width so both sections align
+        // shared name-column width so both sections align (display width,
+        // so CJK names measure 2 columns per char)
         let max_name_len = debug_rows
             .iter()
             .chain(output_rows.iter())
-            .map(|(name, _)| name.chars().count())
+            .map(|(name, _)| name.width())
             .max()
             .unwrap_or(0);
 
@@ -156,7 +159,10 @@ impl Table {
         );
         let render_rows = |rows: &[(String, &Vec<Value>)], out: &mut String| {
             for (name, row) in rows {
-                out.push_str(&format!("{name:>max_name_len$} |"));
+                // pad to display width: format! width counts chars, which
+                // misaligns double-width names
+                let pad = " ".repeat(max_name_len.saturating_sub(name.width()));
+                out.push_str(&format!("{pad}{name} |"));
                 for value in row.iter() {
                     out.push_str(&center(&value.to_string()));
                 }
@@ -338,5 +344,33 @@ mod tests {
         let lines: Vec<&str> = rendered.lines().collect();
         assert_eq!(lines.len(), 3); // header, separator, one output row
         assert_eq!(lines[2], "oa @oa | ⊤ ");
+    }
+
+    #[test]
+    fn render_aligns_wide_chars() {
+        // CJK names occupy 2 display columns per char; every line's name
+        // column must have identical display width so `|` lines up
+        let defs = vec![
+            tdef("変数", "x", lit(true)),
+            odef("音", "長い関数名", "x", lit(true)),
+        ];
+        let table = table_of(defs, "a");
+        let rendered = table.render();
+
+        // widest display name: "長い関数名 @音" = 5 CJK chars (10 cols)
+        // + " " (1) + "@" (1) + "音" (2) = 14
+        let want = "長い関数名 @音".width();
+        assert_eq!(want, 14);
+
+        for line in rendered.lines() {
+            let (name_col, rest) = line.split_once('|').expect("every line has a `|`");
+            // measure display width, not chars: the padded name column plus
+            // the single space before `|` must equal `want + 1` on every line
+            assert_eq!(name_col.width(), want + 1, "misaligned line: {line:?}");
+            assert!(rest.starts_with(' ') || line.starts_with('-'));
+        }
+
+        // spot-check an actual row: "変数" is 4 display cols, padded with 10 spaces
+        assert!(rendered.contains("          変数 | ⊤ "));
     }
 }

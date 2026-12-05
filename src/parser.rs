@@ -812,6 +812,37 @@ mod tests {
         );
     }
 
+    // --- unicode identifiers ---
+
+    #[test]
+    fn unicode_def_and_params() {
+        let p = parse_ok("let 関数(変数) = 変数");
+        assert_eq!(p.defs[0].function, "関数");
+        assert_eq!(p.defs[0].params, ["変数".to_string()]);
+        assert_eq!(p.defs[0].expr, var("変数"));
+    }
+
+    #[test]
+    fn unicode_output_label() {
+        let p = parse_ok("let @音 f(x) = true");
+        assert_eq!(p.defs[0].kind, DefKind::Output("音".into()));
+        assert_eq!(p.defs[0].function, "f");
+    }
+
+    #[test]
+    fn unicode_debug_marker() {
+        let p = parse_ok("let @変数(x) = true");
+        assert_eq!(p.defs[0].kind, DefKind::Debug);
+        assert_eq!(p.defs[0].function, "変数");
+    }
+
+    #[test]
+    fn unicode_duplicate_output_phoneme() {
+        // duplicate detection spans work with multibyte names; spans are
+        // byte-based, so `g` sits at 30..31 after two 3-byte `音`s
+        assert_eq!(err_span("let @音 f(x) = true let @音 g(x) = true"), 30..31); // 2nd def's name `g`
+    }
+
     #[test]
     fn if_branches_are_full_expressions() {
         // if is atomic but each of its three clauses parses a full <expr>

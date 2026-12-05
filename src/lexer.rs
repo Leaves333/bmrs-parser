@@ -2,7 +2,8 @@ use logos::Logos;
 use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq, Logos)]
-#[logos(skip r"[ \t\r\n\f]+")]
+// ascii + unicode whitespace: U+00A0 NBSP, U+3000 ideographic space
+#[logos(skip r"[ \t\r\n\f\x{00A0}\x{3000}]+")]
 // line comments: `--` until the end of the line.
 // greedy matching is fine here: inputs are small programs.
 #[logos(skip(r"--[^\n]*", allow_greedy = true))]
@@ -36,9 +37,9 @@ pub enum Token {
     /// output/debug marker: `let @ f(x) = ...` or `let @a f(x) = ...`
     #[token("@")]
     At,
-    /// identifiers start with an alphabetical char,
+    /// identifiers start with an alphabetical char (unicode letters count),
     /// then can be any string of alphanumeric + underscore + prime
-    #[regex(r"[A-Za-z_][A-Za-z0-9_']*", |lex| lex.slice().to_string())]
+    #[regex(r"[\p{L}_][\p{L}\p{N}_']*", |lex| lex.slice().to_string())]
     Ident(String),
     /// this variant is never produced by the lexer.
     /// `tokenize` appends it at the end of the input,
@@ -386,5 +387,82 @@ mod tests {
                 EOF,
             ]
         );
+    }
+
+    // --- unicode identifiers ---
+
+    #[test]
+    fn unicode_ident_lexes() {
+        assert_eq!(
+            toks("let 変数(x) = true"),
+            [
+                Let,
+                Ident("変数".into()),
+                LeftParen,
+                Ident("x".into()),
+                RightParen,
+                Equals,
+                True,
+                EOF,
+            ]
+        );
+    }
+
+    #[test]
+    fn keywords_still_win_over_unicode_ident() {
+        // like ascii keywords, a keyword followed by a unicode letter is a
+        // LONGER ident match, so it lexes as one ident (`letter` behaves the
+        // same); a whitespace boundary keeps them separate
+        assert_eq!(toks("let真"), [Ident("let真".into()), EOF]);
+        assert_eq!(
+            toks("ifあ then 変数"),
+            [Ident("ifあ".into()), Then, Ident("変数".into()), EOF]
+        );
+        assert_eq!(toks("if あ then 変数"), [If, Ident("あ".into()), Then, Ident("変数".into()), EOF]);
+    }
+
+    #[test]
+    fn unicode_ident_with_prime() {
+        assert_eq!(toks("音'"), [Ident("音'".into()), EOF]);
+    }
+
+    #[test]
+    fn mixed_script_ident() {
+        // ascii letter + kanji + digit is a single identifier
+        assert_eq!(toks("a変数1"), [Ident("a変数1".into()), EOF]);
+        assert_eq!(toks("_x'変"), [Ident("_x'変".into()), EOF]);
+    }
+
+    #[test]
+    fn ideographic_whitespace_is_skipped() {
+        // U+3000 ideographic space, common in Japanese text
+        assert_eq!(
+            toks("let\u{3000}f(x)\u{3000}=\u{3000}true"),
+            [Let, Ident("f".into()), LeftParen, Ident("x".into()), RightParen, Equals, True, EOF]
+        );
+        // U+00A0 non-breaking space
+        assert_eq!(toks("a\u{00A0}and\u{00A0}b"), [Ident("a".into()), And, Ident("b".into()), EOF]);
+    }
+
+    #[test]
+    fn multibyte_lex_error_uses_byte_spans() {
+        // U+FF1D FULLWIDTH EQUALS SIGN is 3 bytes in UTF-8; a classic IME
+        // mistake. the span must be a byte range (9..12), not a char range
+        let err = tokenize("let f(x) ＝ true").expect_err("expected lex error");
+        assert_eq!(err.found, "＝");
+        assert_eq!(err.span, 9..12);
+    }
+
+    #[test]
+    fn spans_slice_back_with_unicode_source() {
+        let src = "let 変数(x) = if 変数 then true else false";
+        for st in tokenize(src).expect("lex error") {
+            let text = &src[st.span.clone()];
+            match st.token {
+                Ident(s) => assert_eq!(text, s, "ident span misaligned: {text:?} vs {s:?}"),
+                Let => assert_eq!(text, "let"),
+                _ => {}
+            }
+        }
     }
 }
