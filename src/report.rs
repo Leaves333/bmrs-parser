@@ -101,43 +101,76 @@ impl Table {
     }
 
     pub fn print(&self) {
-        // NOTE: prints a table like
+        print!("{}", self.render());
+    }
+
+    /// renders the truth table: header, then the debug (`@`-bare) rows,
+    /// a separator, then the output (`@label`) rows. Output rows display
+    /// their phoneme label as `function @label`.
+    pub fn render(&self) -> String {
+        // NOTE: renders a table like
         //     | 1  2  3  4 ... 12 13
         // ----|------------   ------
         //  a' | T  T  T  F
         // bar | F  T  F  F
+        // ----|------------   ------
+        // o @a | T  F  T  F
 
-        let max_name_len = self
-            .rows
-            .keys()
-            .fold(0, |acc, name| acc.max(name.chars().count()));
+        // section the row-producing defs by kind, with a display name each
+        let mut debug_rows: Vec<(String, &Vec<Value>)> = Vec::new();
+        let mut output_rows: Vec<(String, &Vec<Value>)> = Vec::new();
+        for (function, kind) in &self.defs {
+            let Some(row) = self.rows.get(function) else {
+                continue;
+            };
+            match kind {
+                DefKind::Debug => debug_rows.push((function.clone(), row)),
+                DefKind::Output(label) => {
+                    output_rows.push((format!("{function} @{label}"), row))
+                }
+                DefKind::Hidden => {}
+            }
+        }
+        debug_rows.sort_by(|a, b| a.0.cmp(&b.0));
+        output_rows.sort_by(|a, b| a.0.cmp(&b.0));
 
-        // print header of domain elements
-        println!(
-            "{} |{}",
+        // shared name-column width so both sections align
+        let max_name_len = debug_rows
+            .iter()
+            .chain(output_rows.iter())
+            .map(|(name, _)| name.chars().count())
+            .max()
+            .unwrap_or(0);
+
+        let header = format!(
+            "{} |{}\n",
             " ".repeat(max_name_len),
             (1..=self.num_columns)
                 .map(|i| center(&i.to_string()))
                 .collect::<String>()
         );
-
-        // separator of hyphens
-        println!(
-            "{}|{}",
+        let separator = format!(
+            "{}|{}\n",
             "-".repeat(max_name_len + 1),
             "-".repeat(COL_WIDTH * self.num_columns)
         );
-
-        // print each row
-        let mut names: Vec<&String> = self.rows.keys().collect();
-        names.sort();
-        for name in names {
-            print!("{name:>max_name_len$} |");
-            for value in &self.rows[name] {
-                print!("{}", center(&value.to_string()));
+        let render_rows = |rows: &[(String, &Vec<Value>)], out: &mut String| {
+            for (name, row) in rows {
+                out.push_str(&format!("{name:>max_name_len$} |"));
+                for value in row.iter() {
+                    out.push_str(&center(&value.to_string()));
+                }
+                out.push('\n');
             }
-            println!();
+        };
+
+        let mut out = header + &separator;
+        render_rows(&debug_rows, &mut out);
+        if !debug_rows.is_empty() && !output_rows.is_empty() {
+            out.push_str(&separator);
         }
+        render_rows(&output_rows, &mut out);
+        out
     }
 }
 
@@ -246,5 +279,64 @@ mod tests {
             table.output_word(),
             Err(EvalError::NoOutputPhoneme { pos: 0 })
         ));
+    }
+
+    // --- render layout ---
+
+    #[test]
+    fn render_splits_debug_and_output_sections() {
+        let defs = vec![
+            tdef("d1", "x", app("a", vec![var("x")])),
+            odef("oa", "oa", "x", app("a", vec![var("x")])),
+            tdef("d2", "x", app("b", vec![var("x")])),
+            odef("ob", "ob", "x", app("b", vec![var("x")])),
+        ];
+        let table = table_of(defs, "ab");
+        let rendered = table.render();
+        let lines: Vec<&str> = rendered.lines().collect();
+
+        // header, separator, debug section, separator, output section
+        assert_eq!(lines.len(), 2 + 2 + 1 + 2);
+        assert!(lines[0].trim_end().ends_with("| 1  2"));
+        assert!(lines[1].starts_with('-') && lines[1].contains('|'));
+        // debug rows come first, sorted by name, with bare function names
+        assert_eq!(lines[2], "    d1 | ⊤  ⊥ ");
+        assert_eq!(lines[3], "    d2 | ⊥  ⊤ ");
+        assert!(lines[4].starts_with('-') && lines[4].contains('|'));
+        // output rows show `function @label`
+        assert_eq!(lines[5], "oa @oa | ⊤  ⊥ ");
+        assert_eq!(lines[6], "ob @ob | ⊥  ⊤ ");
+    }
+
+    #[test]
+    fn render_aligns_columns_across_sections() {
+        // long function + label names force a wide name column
+        let defs = vec![
+            tdef("d", "x", lit(true)),
+            odef("alonglabel", "alongfunction", "x", lit(true)),
+        ];
+        let table = table_of(defs, "a");
+        for line in table.render().lines() {
+            let cols: Vec<&str> = line.splitn(2, "|").collect();
+            if cols.len() == 2 {
+                // name column (incl. the space before `|`) is identical on
+                // every row, header included
+                assert_eq!(
+                    cols[0].chars().count(),
+                    "alongfunction @alonglabel".len() + 1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn render_single_section_has_no_extra_separator() {
+        // only output defs: no debug section, so only one separator
+        let defs = vec![odef("oa", "oa", "x", lit(true))];
+        let table = table_of(defs, "a");
+        let rendered = table.render();
+        let lines: Vec<&str> = rendered.lines().collect();
+        assert_eq!(lines.len(), 3); // header, separator, one output row
+        assert_eq!(lines[2], "oa @oa | ⊤ ");
     }
 }
