@@ -9,7 +9,6 @@ use bmrs_parser::{
     eval,
     eval::{CacheKey, StringModel, Value},
     lexer,
-    lexer::Token::Hash,
     parser,
     parser::Program,
 };
@@ -38,15 +37,15 @@ fn center(s: &str) -> String {
 
 impl Table {
     fn new(program: &Program, model: &StringModel, results: &HashMap<CacheKey, Value>) -> Self {
-        let top_level_defs: HashSet<_> = program
+        let row_defs: HashSet<_> = program
             .defs
             .iter()
-            .filter(|def| def.top_level)
+            .filter(|def| def.kind.produces_row())
             .map(|def| def.function.clone())
             .collect();
 
         let mut rows = HashMap::new();
-        for function in top_level_defs {
+        for function in row_defs {
             let row = (0..model.len())
                 .map(|i| {
                     let key = CacheKey {

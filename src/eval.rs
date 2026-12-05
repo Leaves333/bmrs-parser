@@ -370,14 +370,15 @@ pub fn eval_program(
 
     // evaluate all functions
     for def in &program.defs {
-        // only evaluate "top level" defs for output
-        if !def.top_level {
+        // only evaluate defs that produce a truth-table row (`@`-marked ones)
+        if !def.kind.produces_row() {
             continue;
         }
 
         for i in 0..model.len() {
             // evaluate this function at this position
             // note: under this model, we only cache results for user defined functions
+            // assume builtins are fast.
             let key = CacheKey {
                 function: def.function.clone(),
                 args: vec![Value::Pos(i)],
@@ -389,10 +390,10 @@ pub fn eval_program(
             }
 
             // check function arity
-            // (top level functions must only take one argument)
+            // (row-producing functions must only take one argument)
             if def.params.len() != 1 {
                 return Err(EvalError::TypeError(
-                    "top level functions can only take one argument!".into(),
+                    "marked (`@`) functions can only take one argument!".into(),
                 ));
             }
 
@@ -426,7 +427,10 @@ mod tests {
         let model = StringModel::new(word);
         let defs_vec = defs.to_vec();
         let mut env = Env::new(&model.alphabet, &defs_vec);
-        let def = defs.iter().find(|d| d.function == fname).expect("def not found");
+        let def = defs
+            .iter()
+            .find(|d| d.function == fname)
+            .expect("def not found");
         let mut vars = VariableTable::new();
         vars.insert_variable(&env, &def.params[0], Value::Pos(pos))?;
         eval_expr(&def.expr, &model, &mut env, &vars)
@@ -504,8 +508,14 @@ mod tests {
     #[test]
     fn composition_applies_predicates_to_positions() {
         // "ab": successor of 0 is 'b'
-        assert_eq!(ok_body(app("b", vec![app("s", vec![var("x")])]), "ab", 0), T);
-        assert_eq!(ok_body(app("a", vec![app("s", vec![var("x")])]), "ab", 0), F);
+        assert_eq!(
+            ok_body(app("b", vec![app("s", vec![var("x")])]), "ab", 0),
+            T
+        );
+        assert_eq!(
+            ok_body(app("a", vec![app("s", vec![var("x")])]), "ab", 0),
+            F
+        );
     }
 
     #[test]
@@ -523,7 +533,11 @@ mod tests {
     #[test]
     fn dead_branch_is_not_evaluated() {
         // a(true) is a TypeError if evaluated, but lives in the untaken branch
-        let body = ite(lit(true), app("a", vec![var("x")]), app("a", vec![lit(true)]));
+        let body = ite(
+            lit(true),
+            app("a", vec![var("x")]),
+            app("a", vec![lit(true)]),
+        );
         assert_eq!(ok_body(body, "ab", 0), T);
     }
 
@@ -559,7 +573,13 @@ mod tests {
 
     #[test]
     fn unbound_variable() {
-        assert_err!(vec![def("f", &["x"], var("y"))], "f", "ab", 0, UnboundVariable);
+        assert_err!(
+            vec![def("f", &["x"], var("y"))],
+            "f",
+            "ab",
+            0,
+            UnboundVariable
+        );
     }
 
     #[test]
@@ -596,17 +616,35 @@ mod tests {
     fn fish_absorb_successor_and_predecessor() {
         // once off the edge, walking can never get back onto the word
         let x = var("x");
-        assert_eq!(ok_body(app("p", vec![app("p", vec![x.clone()])]), "ab", 0), Value::LeftFish);
-        assert_eq!(ok_body(app("s", vec![app("p", vec![x.clone()])]), "ab", 0), Value::LeftFish);
-        assert_eq!(ok_body(app("s", vec![app("s", vec![x.clone()])]), "ab", 1), Value::RightFish);
-        assert_eq!(ok_body(app("p", vec![app("s", vec![x])]), "ab", 1), Value::RightFish);
+        assert_eq!(
+            ok_body(app("p", vec![app("p", vec![x.clone()])]), "ab", 0),
+            Value::LeftFish
+        );
+        assert_eq!(
+            ok_body(app("s", vec![app("p", vec![x.clone()])]), "ab", 0),
+            Value::LeftFish
+        );
+        assert_eq!(
+            ok_body(app("s", vec![app("s", vec![x.clone()])]), "ab", 1),
+            Value::RightFish
+        );
+        assert_eq!(
+            ok_body(app("p", vec![app("s", vec![x])]), "ab", 1),
+            Value::RightFish
+        );
     }
 
     #[test]
     fn symbol_predicates_are_false_on_fish() {
         // no character in the alphabet matches an out-of-bounds position
-        assert_eq!(ok_body(app("a", vec![app("p", vec![var("x")])]), "ab", 0), F);
-        assert_eq!(ok_body(app("b", vec![app("s", vec![var("x")])]), "ab", 1), F);
+        assert_eq!(
+            ok_body(app("a", vec![app("p", vec![var("x")])]), "ab", 0),
+            F
+        );
+        assert_eq!(
+            ok_body(app("b", vec![app("s", vec![var("x")])]), "ab", 1),
+            F
+        );
     }
 
     #[test]
@@ -649,7 +687,13 @@ mod tests {
 
     #[test]
     fn param_conflicting_with_builtin_is_name_conflict() {
-        assert_err!(vec![def("f", &["s"], lit(true))], "f", "ab", 0, NameConflict);
+        assert_err!(
+            vec![def("f", &["s"], lit(true))],
+            "f",
+            "ab",
+            0,
+            NameConflict
+        );
     }
 
     // --- cache contents after whole-program evaluation ---
@@ -736,7 +780,10 @@ mod tests {
         ];
         let model = StringModel::new("ab");
         let mut env = Env::new(&model.alphabet, &defs);
-        let def = defs.iter().find(|d| d.function == "f").expect("def not found");
+        let def = defs
+            .iter()
+            .find(|d| d.function == "f")
+            .expect("def not found");
         let mut vars = VariableTable::new();
         vars.insert_variable(&env, &def.params[0], p(0)).unwrap();
 
@@ -828,10 +875,38 @@ mod tests {
     #[test]
     fn and_or_over_symbol_predicates() {
         // "ab": pos 0 = (a=T, b=F), pos 1 = (a=F, b=T)
-        assert_eq!(ok_body(and(app("a", vec![var("x")]), app("b", vec![var("x")])), "ab", 0), F);
-        assert_eq!(ok_body(and(app("a", vec![var("x")]), app("b", vec![var("x")])), "ab", 1), F);
-        assert_eq!(ok_body(or(app("a", vec![var("x")]), app("b", vec![var("x")])), "ab", 0), T);
-        assert_eq!(ok_body(or(app("a", vec![var("x")]), app("b", vec![var("x")])), "ab", 1), T);
+        assert_eq!(
+            ok_body(
+                and(app("a", vec![var("x")]), app("b", vec![var("x")])),
+                "ab",
+                0
+            ),
+            F
+        );
+        assert_eq!(
+            ok_body(
+                and(app("a", vec![var("x")]), app("b", vec![var("x")])),
+                "ab",
+                1
+            ),
+            F
+        );
+        assert_eq!(
+            ok_body(
+                or(app("a", vec![var("x")]), app("b", vec![var("x")])),
+                "ab",
+                0
+            ),
+            T
+        );
+        assert_eq!(
+            ok_body(
+                or(app("a", vec![var("x")]), app("b", vec![var("x")])),
+                "ab",
+                1
+            ),
+            T
+        );
     }
 
     // --- short-circuit: the skipped operand must never be evaluated ---
@@ -839,7 +914,10 @@ mod tests {
     #[test]
     fn and_skips_rhs_when_lhs_false() {
         // q is unbound: reaching the rhs would raise UnboundFunction
-        assert_eq!(ok_body(and(lit(false), app("q", vec![var("x")])), "ab", 0), F);
+        assert_eq!(
+            ok_body(and(lit(false), app("q", vec![var("x")])), "ab", 0),
+            F
+        );
     }
 
     #[test]
@@ -850,12 +928,18 @@ mod tests {
     #[test]
     fn and_skips_rhs_with_type_error_operand() {
         // a(true) is a TypeError *if evaluated* — mirrors dead_branch_is_not_evaluated
-        assert_eq!(ok_body(and(lit(false), app("a", vec![lit(true)])), "ab", 0), F);
+        assert_eq!(
+            ok_body(and(lit(false), app("a", vec![lit(true)])), "ab", 0),
+            F
+        );
     }
 
     #[test]
     fn or_skips_rhs_with_type_error_operand() {
-        assert_eq!(ok_body(or(lit(true), app("a", vec![lit(true)])), "ab", 0), T);
+        assert_eq!(
+            ok_body(or(lit(true), app("a", vec![lit(true)])), "ab", 0),
+            T
+        );
     }
 
     // --- the other direction: the operand that decides the value IS evaluated ---
@@ -863,7 +947,7 @@ mod tests {
     #[test]
     fn and_evaluates_rhs_when_lhs_true() {
         assert_err!(
-            vec![def("f", &["x"], and(lit(true), app("q", vec![var("x")])) )],
+            vec![def("f", &["x"], and(lit(true), app("q", vec![var("x")])))],
             "f",
             "ab",
             0,
@@ -874,7 +958,7 @@ mod tests {
     #[test]
     fn or_evaluates_rhs_when_lhs_false() {
         assert_err!(
-            vec![def("f", &["x"], or(lit(false), app("q", vec![var("x")])) )],
+            vec![def("f", &["x"], or(lit(false), app("q", vec![var("x")])))],
             "f",
             "ab",
             0,

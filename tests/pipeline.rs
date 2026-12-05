@@ -50,32 +50,32 @@ fn fixture(name: &str) -> String {
 #[test]
 fn marked_def_predicate() {
     // "ab": pos 0 is 'a', pos 1 is 'b'
-    let t = rows("let #f(x) = a(x)", "ab");
+    let t = rows("let @f(x) = a(x)", "ab");
     assert_eq!(t["f"], vec![T, F]);
 }
 
 #[test]
 fn if_composition_end_to_end() {
-    let t = rows("let #f(x) = if a(x) then true else b(x)", "ab");
+    let t = rows("let @f(x) = if a(x) then true else b(x)", "ab");
     assert_eq!(t["f"], vec![T, T]);
 }
 
 #[test]
 fn recursion_memoizes_end_to_end() {
-    let t = rows("let #f(x) = if a(x) then true else f(s(x))", "baa");
+    let t = rows("let @f(x) = if a(x) then true else f(s(x))", "baa");
     assert_eq!(t["f"], vec![T, T, T]);
 }
 
 #[test]
 fn fish_boundaries_end_to_end() {
-    let t = rows("let #f(x) = p(x)\nlet #g(x) = s(x)", "ab");
+    let t = rows("let @f(x) = p(x)\nlet @g(x) = s(x)", "ab");
     assert_eq!(t["f"], vec![Value::LeftFish, Value::Pos(0)]);
     assert_eq!(t["g"], vec![Value::Pos(1), Value::RightFish]);
 }
 
 #[test]
 fn only_marked_defs_produce_rows() {
-    let t = rows("let #f(x) = a(x)\nlet helper(x) = b(x)", "ab");
+    let t = rows("let @f(x) = a(x)\nlet helper(x) = b(x)", "ab");
     assert_eq!(t.keys().collect::<Vec<_>>(), vec!["f"]); // `helper` is unmarked
 }
 
@@ -113,6 +113,6 @@ fn insta_like(rows: &BTreeMap<String, Vec<Value>>, expected: &[(&str, &[Value])]
 
 #[test]
 fn connectives_end_to_end() {
-    let t = rows("let #f(x) = a(x) and not b(x)", "ab");
+    let t = rows("let @f(x) = a(x) and not b(x)", "ab");
     assert_eq!(t["f"], vec![T, F]);
 }

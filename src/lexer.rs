@@ -33,10 +33,7 @@ pub enum Token {
     Equals,
     #[token(",")]
     Comma,
-    /// debug output marker: `let # f(x) = ...`
-    #[token("#")]
-    Hash,
-    /// phoneme output marker: `let @a f(x) = ...`
+    /// output/debug marker: `let @ f(x) = ...` or `let @a f(x) = ...`
     #[token("@")]
     At,
     /// identifiers start with an alphabetical char,
@@ -188,30 +185,6 @@ mod tests {
     }
 
     #[test]
-    fn hash_lexes_as_its_own_token() {
-        assert_eq!(toks("#"), [Hash, EOF]);
-        // no `#ident` token — the marker is always separate
-        assert_eq!(toks("#f"), [Hash, Ident("f".into()), EOF]);
-        assert_eq!(
-            toks("let #f(x) = a(x)"),
-            [
-                Let,
-                Hash,
-                Ident("f".into()),
-                LeftParen,
-                Ident("x".into()),
-                RightParen,
-                Equals,
-                Ident("a".into()),
-                LeftParen,
-                Ident("x".into()),
-                RightParen,
-                EOF,
-            ]
-        );
-    }
-
-    #[test]
     fn at_lexes_as_its_own_token() {
         assert_eq!(toks("@"), [At, EOF]);
         // no `@ident` token — the decorator is always a separate token
@@ -353,7 +326,6 @@ mod tests {
                 RightParen => assert_eq!(text, ")"),
                 Equals => assert_eq!(text, "="),
                 Comma => assert_eq!(text, ","),
-                Hash => assert_eq!(text, "#"),
                 At => assert_eq!(text, "@"),
                 Ident(s) => assert_eq!(text, s),
                 EOF => assert!(text.is_empty(), "EOF span at {:?} is not empty", st.span),

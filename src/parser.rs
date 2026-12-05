@@ -9,9 +9,27 @@ pub struct Program {
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum DefKind {
+    /// regular helper def, no truth table row, not an output phoneme
     Hidden,
+    /// output truth table row, but not an output phoneme
     Debug,
+    /// output truth table row, and check this as an output phoneme
     Output(String),
+}
+
+impl DefKind {
+    /// the output phoneme this def designates, if any
+    pub fn output(&self) -> Option<&str> {
+        match self {
+            DefKind::Output(label) => Some(label),
+            _ => None,
+        }
+    }
+
+    /// whether evaluating this def contributes a row to the printed truth table
+    pub fn produces_row(&self) -> bool {
+        !matches!(self, DefKind::Hidden)
+    }
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -119,31 +137,78 @@ impl Parser {
     pub fn parse(&mut self) -> Result<Program, ParseError> {
         let mut defs = Vec::new();
         while self.peek() != &Token::EOF {
-            defs.push(self.parse_def()?);
+            defs.push(self.parse_def(&defs)?);
         }
         Ok(Program { defs })
     }
 
-    fn parse_def(&mut self) -> Result<Def, ParseError> {
+    fn parse_def(&mut self, defs: &[Def]) -> Result<Def, ParseError> {
         // NOTE: rule for def:
-        // <def>       ::= "let" IDENT "(" <params> ")" "=" <expr>
+        // <def> ::= "let" [ "@" IDENT? ] IDENT "(" <params> ")" "=" <expr>
+        //
+        // after `let`, an optional `@` mark:
+        // - `@` followed by two idents:
+        //   the first is the output phoneme label (`DefKind::Output`),
+        //   the second is the function name
+        // - `@` followed by one ident: a debug row (`DefKind::Debug`)
+        // - no `@`: a plain helper (`DefKind::Hidden`)
 
         self.expect(&Token::Let)?;
 
-        let top_level = if *self.peek() == Token::Hash {
+        let (kind, function, name_span) = if *self.peek() == Token::At {
             self.advance();
-            true
+            let name_span = self.span();
+
+            // all @ must be followed by at least one ident...
+            let Token::Ident(name) = self.advance() else {
+                return Err(ParseError {
+                    span: name_span,
+                    message: "expected function name after `@`".into(),
+                });
+            };
+
+            if matches!(*self.peek(), Token::Ident(_)) {
+                // next token is ident again, first ident is output
+                let label_span = self.span();
+                let Token::Ident(function) = self.advance() else {
+                    return Err(ParseError {
+                        span: label_span.clone(),
+                        message: "expected function name".into(),
+                    });
+                };
+                (DefKind::Output(name), function, label_span)
+            } else {
+                // only followed by one ident, this is just a debug row
+                (DefKind::Debug, name, name_span)
+            }
         } else {
-            false
+            let name_span = self.span();
+            let Token::Ident(function) = self.advance() else {
+                return Err(ParseError {
+                    span: name_span.clone(),
+                    message: "expected function name".into(),
+                });
+            };
+            (DefKind::Hidden, function, name_span)
         };
 
-        let name_span = self.span();
-        let Token::Ident(function) = self.advance() else {
+        // reject duplicate function names
+        if defs.iter().any(|d| d.function == function) {
             return Err(ParseError {
-                span: name_span,
-                message: "expected function name".into(),
+                span: name_span.clone(),
+                message: format!("duplicate function name `{function}`"),
             });
-        };
+        }
+
+        // reject duplicate output phonemes among `Output` defs
+        if let DefKind::Output(label) = &kind {
+            if defs.iter().any(|d| d.kind.output() == Some(label.as_str())) {
+                return Err(ParseError {
+                    span: name_span.clone(),
+                    message: format!("duplicate output phoneme `{label}`"),
+                });
+            }
+        }
 
         self.expect(&Token::LeftParen)?;
         let params = self.parse_params()?;
@@ -152,7 +217,7 @@ impl Parser {
         let expr = self.parse_expr()?;
 
         Ok(Def {
-            top_level,
+            kind,
             function,
             params,
             expr,
@@ -440,9 +505,9 @@ mod tests {
         // same program with and without comments must parse identically
         assert_eq!(
             parse_ok(
-                "-- header\nlet f(x) = x -- trailing\nlet #g(y) = -- inline\n  if y then g(y) else true"
+                "-- header\nlet f(x) = x -- trailing\nlet @g(y) = -- inline\n  if y then g(y) else true"
             ),
-            parse_ok("let f(x) = x let #g(y) = if y then g(y) else true")
+            parse_ok("let f(x) = x let @g(y) = if y then g(y) else true")
         );
     }
 
@@ -459,17 +524,25 @@ mod tests {
     }
 
     #[test]
-    fn hash_marker_marks_def_debug() {
-        // `#` sits between `let` and the name; it must not add an AST node
-        let p = parse_ok("let #f(x) = true");
+    fn at_marker_marks_def_debug() {
+        // `@` sits between `let` and the name; it must not add an AST node
+        let p = parse_ok("let @ f(x) = true");
         assert_eq!(p.defs[0].kind, DefKind::Debug);
         assert_eq!(p.defs[0].function, "f");
         assert_eq!(p.defs[0].expr, Expr::Bool(true));
     }
 
     #[test]
+    fn at_needs_no_space_before_the_name() {
+        // `@f(x)` is the same debug def as `@ f(x)`
+        let p = parse_ok("let @f(x) = true");
+        assert_eq!(p.defs[0].kind, DefKind::Debug);
+        assert_eq!(p.defs[0].function, "f");
+    }
+
+    #[test]
     fn def_kind_is_per_def() {
-        let p = parse_ok("let #f(x) = true let g(x) = false let #h(x) = true");
+        let p = parse_ok("let @f(x) = true let g(x) = false let @h(x) = true");
         assert_eq!(p.defs[0].kind, DefKind::Debug);
         assert_eq!(p.defs[1].kind, DefKind::Hidden);
         assert_eq!(p.defs[2].kind, DefKind::Debug);
@@ -484,20 +557,24 @@ mod tests {
         let p = parse_ok("let @a' a'(x) = true");
         let d = &p.defs[0];
         assert_eq!(d.kind, DefKind::Output("a'".into()));
+        assert!(d.kind.produces_row());
+        assert_eq!(d.kind.output(), Some("a'"));
         assert_eq!(d.function, "a'");
     }
 
     #[test]
     fn plain_and_debug_defs_have_no_output_phoneme() {
-        let p = parse_ok("let f(x) = true let #g(x) = true");
+        let p = parse_ok("let f(x) = true let @g(x) = true");
         assert_eq!(p.defs[0].kind, DefKind::Hidden); // plain helper
-        assert_eq!(p.defs[1].kind, DefKind::Debug); // `#` debug row
+        assert_eq!(p.defs[0].kind.output(), None);
+        assert_eq!(p.defs[1].kind, DefKind::Debug); // `@` debug row
+        assert_eq!(p.defs[1].kind.output(), None);
     }
 
     #[test]
-    fn rejects_output_and_debug_markers_together() {
-        // `@a #f(..)`: after the `@a` label, a function name is expected, not `#`
-        assert_eq!(err_span("let @a #f(x) = true"), 7..8); // `#`
+    fn rejects_two_decorators() {
+        // `@a @f(..)`: after the `@a` label, a function name is expected, not `@`
+        assert_eq!(err_span("let @a @f(x) = true"), 7..8); // second `@`
     }
 
     #[test]
@@ -519,17 +596,17 @@ mod tests {
     #[test]
     fn rejects_marker_before_let() {
         // the marker attaches to the name, not the whole def
-        assert_eq!(err_span("#let f(x) = true"), 0..1); // `#`
+        assert_eq!(err_span("@let f(x) = true"), 0..1); // `@`
     }
 
     #[test]
     fn rejects_marker_after_name() {
-        assert_eq!(err_span("let f#(x) = true"), 5..6); // `#` where `(` expected
+        assert_eq!(err_span("let f@(x) = true"), 5..6); // `@` where `(` expected
     }
 
     #[test]
     fn rejects_marker_in_expression() {
-        assert_eq!(err_span("let f(x) = #true"), 11..12); // `#` can't start an expr
+        assert_eq!(err_span("let f(x) = @true"), 11..12); // `@` can't start an expr
     }
 
     #[test]
@@ -727,7 +804,7 @@ mod tests {
 
     #[test]
     fn connectives_in_a_marked_def_body() {
-        let p = parse_ok("let #f(x) = not a(x) and b(x)");
+        let p = parse_ok("let @f(x) = not a(x) and b(x)");
         assert_eq!(p.defs[0].kind, DefKind::Debug);
         assert_eq!(
             p.defs[0].expr,
