@@ -257,7 +257,7 @@ mod tests {
     fn fish_is_not_true() {
         // `p` (predecessor) returns fish at position 0, so the output def is
         // neither true nor false there -> no output phoneme
-        let defs = vec![odef("o", "o", "x", app("p", vec![var("x")]))];
+        let defs = vec![odef("o", "o", "x", app("P", vec![var("x")]))];
         let table = table_of(defs, "a");
         assert!(matches!(
             table.output_word(),

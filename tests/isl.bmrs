@@ -1,4 +1,4 @@
 -- isl variant of a -> b / b_
 let @  E(x)     = if b(x) then true else false
-let @a a'(x)    = if b(p(x)) then false else a(x)
-let @b b'(x)    = if b(p(x)) then true else b(x) -- comment text hi
+let @a a'(x)    = if b(P(x)) then false else a(x)
+let @b b'(x)    = if b(P(x)) then true else b(x) -- comment text hi

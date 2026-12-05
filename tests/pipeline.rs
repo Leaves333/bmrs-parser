@@ -63,13 +63,13 @@ fn if_composition_end_to_end() {
 
 #[test]
 fn recursion_memoizes_end_to_end() {
-    let t = rows("let @f(x) = if a(x) then true else f(s(x))", "baa");
+    let t = rows("let @f(x) = if a(x) then true else f(S(x))", "baa");
     assert_eq!(t["f"], vec![T, T, T]);
 }
 
 #[test]
 fn fish_boundaries_end_to_end() {
-    let t = rows("let @f(x) = p(x)\nlet @g(x) = s(x)", "ab");
+    let t = rows("let @f(x) = P(x)\nlet @g(x) = S(x)", "ab");
     assert_eq!(t["f"], vec![Value::LeftFish, Value::Pos(0)]);
     assert_eq!(t["g"], vec![Value::Pos(1), Value::RightFish]);
 }
@@ -87,7 +87,14 @@ fn isl_fixture() {
     // "baab" is the word where the two transducer variants differ.
     // The isl variant reads the `b` predicate directly at the predecessor.
     let t = rows(&fixture("isl.bmrs"), "baab");
-    insta_like(&t, &[("a'", &[F, F, T, F]), ("b'", &[T, T, F, T])]);
+    insta_like(
+        &t,
+        &[
+            ("E", &[T, F, F, T]), // debug row: reads the `b` predicate directly
+            ("a'", &[F, F, T, F]),
+            ("b'", &[T, T, F, T]),
+        ],
+    );
 }
 
 #[test]

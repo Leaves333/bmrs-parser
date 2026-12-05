@@ -43,7 +43,7 @@ pub enum EvalError {
         expected: usize,
         got: usize,
     },
-    /// `s` at the last position, or `p` at the first position
+    /// `S` at the last position, or `P` at the first position
     OutOfRange(String),
     Recursion(String),
     /// no `Output` def is true at this position
@@ -84,8 +84,8 @@ impl Env {
         };
 
         // insert predecessor/successor functions into env
-        env.function_table.insert("s".into(), Entry::Successor);
-        env.function_table.insert("p".into(), Entry::Predecessor);
+        env.function_table.insert("S".into(), Entry::Successor);
+        env.function_table.insert("P".into(), Entry::Predecessor);
 
         // insert issymbol functions for each char
         for c in alphabet {
@@ -510,19 +510,19 @@ mod tests {
 
     #[test]
     fn successor_and_predecessor() {
-        assert_eq!(ok_body(app("s", vec![var("x")]), "ab", 0), p(1));
-        assert_eq!(ok_body(app("p", vec![var("x")]), "ab", 1), p(0));
+        assert_eq!(ok_body(app("S", vec![var("x")]), "ab", 0), p(1));
+        assert_eq!(ok_body(app("P", vec![var("x")]), "ab", 1), p(0));
     }
 
     #[test]
     fn composition_applies_predicates_to_positions() {
         // "ab": successor of 0 is 'b'
         assert_eq!(
-            ok_body(app("b", vec![app("s", vec![var("x")])]), "ab", 0),
+            ok_body(app("b", vec![app("S", vec![var("x")])]), "ab", 0),
             T
         );
         assert_eq!(
-            ok_body(app("a", vec![app("s", vec![var("x")])]), "ab", 0),
+            ok_body(app("a", vec![app("S", vec![var("x")])]), "ab", 0),
             F
         );
     }
@@ -532,8 +532,8 @@ mod tests {
         // position-valued branches selected by a bool condition
         let body = ite(
             app("a", vec![var("x")]),
-            app("s", vec![var("x")]),
-            app("p", vec![var("x")]),
+            app("S", vec![var("x")]),
+            app("P", vec![var("x")]),
         );
         assert_eq!(ok_body(body.clone(), "ab", 0), p(1)); // pos 0 is a -> successor
         assert_eq!(ok_body(body, "ab", 1), p(0)); // pos 1 is b -> predecessor
@@ -613,12 +613,12 @@ mod tests {
 
     #[test]
     fn successor_at_word_end_returns_right_fish() {
-        assert_eq!(ok_body(app("s", vec![var("x")]), "ab", 1), Value::RightFish);
+        assert_eq!(ok_body(app("S", vec![var("x")]), "ab", 1), Value::RightFish);
     }
 
     #[test]
     fn predecessor_at_word_start_returns_left_fish() {
-        assert_eq!(ok_body(app("p", vec![var("x")]), "ab", 0), Value::LeftFish);
+        assert_eq!(ok_body(app("P", vec![var("x")]), "ab", 0), Value::LeftFish);
     }
 
     #[test]
@@ -626,19 +626,19 @@ mod tests {
         // once off the edge, walking can never get back onto the word
         let x = var("x");
         assert_eq!(
-            ok_body(app("p", vec![app("p", vec![x.clone()])]), "ab", 0),
+            ok_body(app("P", vec![app("P", vec![x.clone()])]), "ab", 0),
             Value::LeftFish
         );
         assert_eq!(
-            ok_body(app("s", vec![app("p", vec![x.clone()])]), "ab", 0),
+            ok_body(app("S", vec![app("P", vec![x.clone()])]), "ab", 0),
             Value::LeftFish
         );
         assert_eq!(
-            ok_body(app("s", vec![app("s", vec![x.clone()])]), "ab", 1),
+            ok_body(app("S", vec![app("S", vec![x.clone()])]), "ab", 1),
             Value::RightFish
         );
         assert_eq!(
-            ok_body(app("p", vec![app("s", vec![x])]), "ab", 1),
+            ok_body(app("P", vec![app("S", vec![x])]), "ab", 1),
             Value::RightFish
         );
     }
@@ -647,11 +647,11 @@ mod tests {
     fn symbol_predicates_are_false_on_fish() {
         // no character in the alphabet matches an out-of-bounds position
         assert_eq!(
-            ok_body(app("a", vec![app("p", vec![var("x")])]), "ab", 0),
+            ok_body(app("a", vec![app("P", vec![var("x")])]), "ab", 0),
             F
         );
         assert_eq!(
-            ok_body(app("b", vec![app("s", vec![var("x")])]), "ab", 1),
+            ok_body(app("b", vec![app("S", vec![var("x")])]), "ab", 1),
             F
         );
     }
@@ -659,8 +659,8 @@ mod tests {
     #[test]
     fn fish_on_both_sides_of_a_single_char_word() {
         // "a": pos 0 is bracketed by LeftFish and RightFish
-        assert_eq!(ok_body(app("p", vec![var("x")]), "a", 0), Value::LeftFish);
-        assert_eq!(ok_body(app("s", vec![var("x")]), "a", 0), Value::RightFish);
+        assert_eq!(ok_body(app("P", vec![var("x")]), "a", 0), Value::LeftFish);
+        assert_eq!(ok_body(app("S", vec![var("x")]), "a", 0), Value::RightFish);
     }
 
     #[test]
@@ -669,7 +669,7 @@ mod tests {
             vec![def(
                 "f",
                 &["x"],
-                ite(app("s", vec![var("x")]), lit(true), lit(false))
+                ite(app("S", vec![var("x")]), lit(true), lit(false))
             )],
             "f",
             "ab",
@@ -697,7 +697,7 @@ mod tests {
     #[test]
     fn param_conflicting_with_builtin_is_name_conflict() {
         assert_err!(
-            vec![def("f", &["s"], lit(true))],
+            vec![def("f", &["S"], lit(true))],
             "f",
             "ab",
             0,
@@ -729,8 +729,8 @@ mod tests {
     fn fish_values_appear_in_truth_tables() {
         // the endpoints of "ab" fall off into fish
         let defs = vec![
-            tdef("f", "x", app("p", vec![var("x")])),
-            tdef("g", "x", app("s", vec![var("x")])),
+            tdef("f", "x", app("P", vec![var("x")])),
+            tdef("g", "x", app("S", vec![var("x")])),
         ];
         let cache = cache_of(defs, "ab");
         let mut expected = HashMap::new();
@@ -751,7 +751,7 @@ mod tests {
             ite(
                 app("a", vec![var("x")]),
                 lit(true),
-                app("f", vec![app("s", vec![var("x")])]),
+                app("f", vec![app("S", vec![var("x")])]),
             ),
         )];
         let cache = cache_of(defs, "baa");
