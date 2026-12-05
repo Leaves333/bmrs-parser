@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use bmrs_parser::{
+    eval,
     eval::{CacheKey, StringModel, Value, eval_program},
     lexer, parser,
 };
@@ -115,4 +116,59 @@ fn insta_like(rows: &BTreeMap<String, Vec<Value>>, expected: &[(&str, &[Value])]
 fn connectives_end_to_end() {
     let t = rows("let @f(x) = a(x) and not b(x)", "ab");
     assert_eq!(t["f"], vec![T, F]);
+}
+
+// --- output word: table -> phoneme sequence ---
+
+use bmrs_parser::report::Table;
+
+/// Run `source` over `word` and reconstruct the output word.
+fn output_word(source: &str, word: &str) -> Result<Vec<String>, eval::EvalError> {
+    let toks = lexer::tokenize(source).expect("lex error");
+    let prog = parser::Parser::new(toks).parse().expect("parse error");
+    let model = StringModel::new(word);
+    let cache: HashMap<CacheKey, Value> = eval_program(&prog, &model).expect("eval error");
+    Table::new(&prog, &model, &cache).output_word()
+}
+
+#[test]
+fn output_word_matches_uniquely_true_output_def() {
+    // `a` is true exactly at position 0 of "ab", `b` at position 1
+    let w = output_word(
+        "let @fa f(x) = a(x)\nlet @gb g(x) = b(x)",
+        "ab",
+    )
+    .expect("valid output");
+    assert_eq!(w, vec!["fa", "gb"]);
+}
+
+#[test]
+fn output_word_uses_decorated_label() {
+    // the label differs from the function name; f is true everywhere
+    let w = output_word("let @x' f(x) = if a(x) then true else b(x)", "ab")
+        .expect("valid output");
+    assert_eq!(w, vec!["x'", "x'"]);
+}
+
+#[test]
+fn output_word_errors_when_no_output_def_is_true() {
+    // position 1 of "ab": `a` is false there
+    match output_word("let @f f(x) = a(x)", "ab") {
+        Err(eval::EvalError::NoOutputPhoneme { pos: 1 }) => {}
+        other => panic!("expected NoOutputPhoneme at pos 1, got {other:?}"),
+    }
+}
+
+#[test]
+fn output_word_errors_when_two_output_defs_are_true() {
+    // f is true everywhere, g is true at position 1
+    match output_word(
+        "let @f f(x) = if a(x) then true else b(x)\nlet @g g(x) = b(x)",
+        "ab",
+    ) {
+        Err(eval::EvalError::AmbiguousOutputPhoneme { pos: 1, labels }) => {
+            assert_eq!(labels, vec!["f", "g"]);
+        }
+        other => panic!("expected AmbiguousOutputPhoneme at pos 1, got {other:?}"),
+    }
 }

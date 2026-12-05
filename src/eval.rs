@@ -46,6 +46,15 @@ pub enum EvalError {
     /// `s` at the last position, or `p` at the first position
     OutOfRange(String),
     Recursion(String),
+    /// no `Output` def is true at this position
+    NoOutputPhoneme {
+        pos: usize,
+    },
+    /// several `Output` defs are true at this position
+    AmbiguousOutputPhoneme {
+        pos: usize,
+        labels: Vec<String>,
+    },
 }
 
 #[derive(Clone)]
