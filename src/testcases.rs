@@ -89,8 +89,7 @@ mod tests {
 
     #[test]
     fn skips_blank_and_comment_lines() {
-        let cases =
-            parse_cases("# comment\n\nab,a\n   \n# another\nba,b\n").expect("valid cases");
+        let cases = parse_cases("# comment\n\nab,a\n   \n# another\nba,b\n").expect("valid cases");
         assert_eq!(cases.len(), 2);
         assert_eq!(cases[0].input, "ab");
         assert_eq!(cases[1].input, "ba");

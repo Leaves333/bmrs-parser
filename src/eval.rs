@@ -46,13 +46,10 @@ pub enum EvalError {
     /// `S` at the last position, or `P` at the first position
     OutOfRange(String),
     Recursion(String),
-    /// no `Output` def is true at this position
-    NoOutputPhoneme {
-        pos: usize,
-    },
-    /// several `Output` defs are true at this position
+    /// several `Output` defs are true at this (position, copy)
     AmbiguousOutputPhoneme {
         pos: usize,
+        copy: usize,
         labels: Vec<String>,
     },
 }
@@ -76,13 +73,11 @@ impl fmt::Display for EvalError {
             ),
             EvalError::OutOfRange(msg) => write!(f, "out of range: {msg}"),
             EvalError::Recursion(msg) => write!(f, "recursion error: {msg}"),
-            EvalError::NoOutputPhoneme { pos } => {
-                write!(f, "no output phoneme defined at position {}", pos + 1)
-            }
-            EvalError::AmbiguousOutputPhoneme { pos, labels } => write!(
+            EvalError::AmbiguousOutputPhoneme { pos, copy, labels } => write!(
                 f,
-                "ambiguous output at position {}: several defs are true: {}",
+                "ambiguous output at position {} copy {}: several defs are true: {}",
                 pos + 1,
+                copy,
                 labels.join(", ")
             ),
         }
@@ -507,16 +502,14 @@ mod tests {
 
     #[test]
     fn display_renders_positions_one_indexed() {
-        let e = EvalError::NoOutputPhoneme { pos: 0 };
-        assert_eq!(e.to_string(), "no output phoneme defined at position 1");
-
         let e = EvalError::AmbiguousOutputPhoneme {
             pos: 2,
+            copy: 1,
             labels: vec!["a".into(), "b".into()],
         };
         assert_eq!(
             e.to_string(),
-            "ambiguous output at position 3: several defs are true: a, b"
+            "ambiguous output at position 3 copy 1: several defs are true: a, b"
         );
     }
 

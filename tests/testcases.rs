@@ -33,11 +33,7 @@ fn isl_program_models_its_testcases() {
 
     for case in &cases {
         let actual = run_case(&prog, case).expect("valid output").concat();
-        assert_eq!(
-            actual,
-            case.expected,
-            "case {case} failed"
-        );
+        assert_eq!(actual, case.expected, "case {case} failed");
     }
 }
 

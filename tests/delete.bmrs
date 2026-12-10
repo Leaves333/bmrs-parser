@@ -1,0 +1,4 @@
+-- delete every `b`: only `a` is declared as an output phoneme, so positions
+-- with `b` emit nothing (undeclared labels are implicitly false everywhere).
+-- no copy suffix, so the copy set is just {1}.
+let @a a1(x) = a(x)

@@ -1,4 +1,5 @@
 -- isl variant of a -> b / b_
-
+-- output labels are `a` and `b`; the function names are a'/b'
+let @E(x) = b(x)
 let @a a'(x) = if b(P(x)) then false else a(x)
 let @b b'(x) = if b(P(x)) then true  else b(x)

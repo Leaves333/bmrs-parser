@@ -141,41 +141,76 @@ fn output_word(source: &str, word: &str) -> Result<Vec<String>, eval::EvalError>
 #[test]
 fn output_word_matches_uniquely_true_output_def() {
     // `a` is true exactly at position 0 of "ab", `b` at position 1
-    let w = output_word(
-        "let @fa f(x) = a(x)\nlet @gb g(x) = b(x)",
-        "ab",
-    )
-    .expect("valid output");
+    let w = output_word("let @fa f(x) = a(x)\nlet @gb g(x) = b(x)", "ab").expect("valid output");
     assert_eq!(w, vec!["fa", "gb"]);
 }
 
 #[test]
 fn output_word_uses_decorated_label() {
     // the label differs from the function name; f is true everywhere
-    let w = output_word("let @x' f(x) = if a(x) then true else b(x)", "ab")
-        .expect("valid output");
+    let w = output_word("let @x' f(x) = if a(x) then true else b(x)", "ab").expect("valid output");
     assert_eq!(w, vec!["x'", "x'"]);
 }
 
 #[test]
-fn output_word_errors_when_no_output_def_is_true() {
-    // position 1 of "ab": `a` is false there
-    match output_word("let @f f(x) = a(x)", "ab") {
-        Err(eval::EvalError::NoOutputPhoneme { pos: 1 }) => {}
-        other => panic!("expected NoOutputPhoneme at pos 1, got {other:?}"),
-    }
+fn output_word_emits_nothing_when_no_output_def_is_true() {
+    // position 1 of "ab": `a` is false there, so the position emits nothing
+    // (deletion) rather than erroring
+    let w = output_word("let @fa f(x) = a(x)", "ab").expect("valid output");
+    assert_eq!(w, vec!["fa"]);
 }
 
 #[test]
-fn output_word_errors_when_two_output_defs_are_true() {
-    // f is true everywhere, g is true at position 1
+fn output_word_errors_when_two_output_defs_are_true_in_one_copy() {
+    // f is true everywhere, g is true at position 1 — both at copy 1
     match output_word(
         "let @f f(x) = if a(x) then true else b(x)\nlet @g g(x) = b(x)",
         "ab",
     ) {
-        Err(eval::EvalError::AmbiguousOutputPhoneme { pos: 1, labels }) => {
+        Err(eval::EvalError::AmbiguousOutputPhoneme {
+            pos: 1,
+            copy: 1,
+            labels,
+        }) => {
             assert_eq!(labels, vec!["f", "g"]);
         }
         other => panic!("expected AmbiguousOutputPhoneme at pos 1, got {other:?}"),
     }
+}
+
+// --- copy sets ---
+
+#[test]
+fn copy_suffixed_defs_produce_rows_end_to_end() {
+    // a copy-2 output def is an ordinary row-producing def
+    let t = rows("let @a:2 a2(x) = a(x)", "ab");
+    assert_eq!(t["a2"], vec![T, F]);
+}
+
+#[test]
+fn output_word_chunks_across_copies() {
+    // copy 1 emits `a` at position 0; copy 2 emits `t` at the same position:
+    // the position's chunk is "at"
+    let w = output_word("let @a a1(x) = a(x)\nlet @t:2 t2(x) = a(x)", "ab").expect("valid output");
+    assert_eq!(w, vec!["a", "t"]);
+}
+
+#[test]
+fn undeclared_symbols_are_deleted() {
+    // only `a` is declared: `b` positions emit nothing
+    let w = output_word("let @a a1(x) = a(x)", "bab").expect("valid output");
+    assert_eq!(w, vec!["a"]);
+}
+
+#[test]
+fn insert_fixture() {
+    // "baab": b, a, a, b -> chunks "b", "at", "at", "b"
+    let w = output_word(&fixture("insert.bmrs"), "baab").expect("valid output");
+    assert_eq!(w.concat(), "batatb");
+}
+
+#[test]
+fn delete_fixture() {
+    let w = output_word(&fixture("delete.bmrs"), "bab").expect("valid output");
+    assert_eq!(w.concat(), "a");
 }

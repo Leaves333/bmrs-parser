@@ -13,15 +13,18 @@ pub enum DefKind {
     Hidden,
     /// output truth table row, but not an output phoneme
     Debug,
-    /// output truth table row, and check this as an output phoneme
-    Output(String),
+    /// output truth table row, and check this as an output phoneme.
+    /// `copy` is the copy-set index (1-based) this phoneme is evaluated at;
+    /// unsuffixed `@a` defs are copy 1. The copy set is inferred as
+    /// `1..=max(copy)` over all output defs.
+    Output { label: String, copy: usize },
 }
 
 impl DefKind {
-    /// the output phoneme this def designates, if any
-    pub fn output(&self) -> Option<&str> {
+    /// the (output phoneme, copy index) this def designates, if any
+    pub fn output(&self) -> Option<(&str, usize)> {
         match self {
-            DefKind::Output(label) => Some(label),
+            DefKind::Output { label, copy } => Some((label, *copy)),
             _ => None,
         }
     }
@@ -144,7 +147,7 @@ impl Parser {
 
     fn parse_def(&mut self, defs: &[Def]) -> Result<Def, ParseError> {
         // NOTE: rule for def:
-        // <def> ::= "let" [ "@" IDENT? ] IDENT "(" <params> ")" "=" <expr>
+        // <def> ::= "let" [ "@" IDENT [ ":" NUM ] IDENT? ] IDENT "(" <params> ")" "=" <expr>
         //
         // after `let`, an optional `@` mark:
         // - `@` followed by two idents:
@@ -152,6 +155,10 @@ impl Parser {
         //   the second is the function name
         // - `@` followed by one ident: a debug row (`DefKind::Debug`)
         // - no `@`: a plain helper (`DefKind::Hidden`)
+        //
+        // the label may carry a copy-set index — `@a:2` declares output
+        // phoneme `a` at copy 2 (unsuffixed labels are copy 1). The suffix
+        // is decorator-only: it can't appear in expressions.
 
         self.expect(&Token::Let)?;
 
@@ -167,6 +174,34 @@ impl Parser {
                 });
             };
 
+            // ...optionally followed by a `:NUM` copy index on the label
+            let mut copy = None;
+            if *self.peek() == Token::Colon {
+                self.advance();
+                let num_span = self.span();
+                let Token::Number(digits) = self.advance() else {
+                    return Err(ParseError {
+                        span: num_span,
+                        message: "expected copy index after `:`".into(),
+                    });
+                };
+                match digits.parse::<usize>() {
+                    Ok(0) => {
+                        return Err(ParseError {
+                            span: num_span,
+                            message: "copy index must be at least 1".into(),
+                        });
+                    }
+                    Ok(c) => copy = Some(c),
+                    Err(_) => {
+                        return Err(ParseError {
+                            span: num_span,
+                            message: "copy index too large".into(),
+                        });
+                    }
+                }
+            }
+
             if matches!(*self.peek(), Token::Ident(_)) {
                 // next token is ident again, first ident is output
                 let label_span = self.span();
@@ -176,7 +211,18 @@ impl Parser {
                         message: "expected function name".into(),
                     });
                 };
-                (DefKind::Output(name), function, label_span)
+                (
+                    DefKind::Output {
+                        label: name,
+                        copy: copy.unwrap_or(1),
+                    },
+                    function,
+                    label_span,
+                )
+            } else if copy.is_some() {
+                // a copy index only makes sense on an output def:
+                // `let @a:2 (x) = ...` has no function name
+                return Err(self.error("expected function name after copy index".into()));
             } else {
                 // only followed by one ident, this is just a debug row
                 (DefKind::Debug, name, name_span)
@@ -200,12 +246,16 @@ impl Parser {
             });
         }
 
-        // reject duplicate output phonemes among `Output` defs
-        if let DefKind::Output(label) = &kind {
-            if defs.iter().any(|d| d.kind.output() == Some(label.as_str())) {
+        // reject duplicate (output phoneme, copy) pairs among `Output` defs:
+        // the same label may appear at several copies, but only once per copy
+        if let DefKind::Output { label, copy } = &kind {
+            if defs
+                .iter()
+                .any(|d| d.kind.output() == Some((label.as_str(), *copy)))
+            {
                 return Err(ParseError {
                     span: name_span.clone(),
-                    message: format!("duplicate output phoneme `{label}`"),
+                    message: format!("duplicate output phoneme `{label}` at copy {copy}"),
                 });
             }
         }
@@ -554,11 +604,18 @@ mod tests {
     fn at_decorator_sets_output() {
         // `@a'` labels the output phoneme; the function keeps its own name (`a'` here,
         // but they may differ). the decorator also implies a computed row.
+        // unsuffixed labels are copy 1.
         let p = parse_ok("let @a' a'(x) = true");
         let d = &p.defs[0];
-        assert_eq!(d.kind, DefKind::Output("a'".into()));
+        assert_eq!(
+            d.kind,
+            DefKind::Output {
+                label: "a'".into(),
+                copy: 1
+            }
+        );
         assert!(d.kind.produces_row());
-        assert_eq!(d.kind.output(), Some("a'"));
+        assert_eq!(d.kind.output(), Some(("a'", 1)));
         assert_eq!(d.function, "a'");
     }
 
@@ -591,6 +648,87 @@ mod tests {
     fn rejects_duplicate_output_phoneme() {
         // both defs declare phoneme `a`; the error points at the second def's name
         assert_eq!(err_span("let @a f(x) = true let @a g(x) = true"), 26..27); // `g`
+    }
+
+    // --- copy-set suffix (`@a:2`) ---
+
+    #[test]
+    fn copy_suffix_sets_output_copy() {
+        let p = parse_ok("let @a:2 a2(x) = true");
+        let d = &p.defs[0];
+        assert_eq!(
+            d.kind,
+            DefKind::Output {
+                label: "a".into(),
+                copy: 2
+            }
+        );
+        assert_eq!(d.function, "a2");
+        assert!(d.kind.produces_row());
+    }
+
+    #[test]
+    fn copy_suffix_allows_spaces() {
+        assert_eq!(
+            parse_ok("let @a : 2 a2(x) = true").defs[0].kind,
+            DefKind::Output {
+                label: "a".into(),
+                copy: 2
+            }
+        );
+    }
+
+    #[test]
+    fn same_label_at_different_copies_is_not_a_duplicate() {
+        // `@a:1` and `@a:2` are different (label, copy) pairs
+        let p = parse_ok("let @a:1 a1(x) = true let @a:2 a2(x) = false");
+        assert_eq!(p.defs.len(), 2);
+        assert_eq!(p.defs[0].kind.output(), Some(("a", 1)));
+        assert_eq!(p.defs[1].kind.output(), Some(("a", 2)));
+    }
+
+    #[test]
+    fn rejects_duplicate_label_at_same_copy() {
+        // both defs declare `a` at copy 2; error points at the second def's name
+        assert_eq!(
+            err_span("let @a:2 a1(x) = true let @a:2 a2(x) = true"),
+            31..33
+        );
+        // and the unsuffixed form collides with an explicit `:1`
+        assert_eq!(
+            err_span("let @a:1 a1(x) = true let @a a2(x) = true"),
+            29..31
+        );
+    }
+
+    #[test]
+    fn rejects_zero_copy_index() {
+        // copy indices are 1-based
+        assert_eq!(err_span("let @a:0 a(x) = true"), 7..8); // `0`
+    }
+
+    #[test]
+    fn rejects_non_numeric_copy_index() {
+        // `:` must be followed by digits, not an ident
+        assert_eq!(err_span("let @a:x a(x) = true"), 7..8); // `x`
+    }
+
+    #[test]
+    fn rejects_copy_suffix_without_function_name() {
+        // `@a:2` alone (no second ident) is not a valid def shape
+        assert_eq!(err_span("let @a:2 (x) = true"), 9..10); // `(`
+    }
+
+    #[test]
+    fn rejects_copy_suffix_in_expression() {
+        // the suffix is decorator-only: `a:2` can't appear in a body.
+        // `a` parses as a variable, then the stray `:` derails the next def.
+        assert_eq!(err_span("let f(x) = a:2"), 12..13); // `:`
+    }
+
+    #[test]
+    fn rejects_double_copy_suffix() {
+        assert_eq!(err_span("let @a:2:3 a(x) = true"), 8..9); // second `:`
     }
 
     #[test]
@@ -825,7 +963,13 @@ mod tests {
     #[test]
     fn unicode_output_label() {
         let p = parse_ok("let @音 f(x) = true");
-        assert_eq!(p.defs[0].kind, DefKind::Output("音".into()));
+        assert_eq!(
+            p.defs[0].kind,
+            DefKind::Output {
+                label: "音".into(),
+                copy: 1
+            }
+        );
         assert_eq!(p.defs[0].function, "f");
     }
 

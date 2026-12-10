@@ -37,9 +37,7 @@ pub(crate) fn ite(cond: Expr, then: Expr, els: Expr) -> Expr {
 }
 
 pub(crate) fn not(exp: Expr) -> Expr {
-    Expr::Not {
-        exp: Box::new(exp),
-    }
+    Expr::Not { exp: Box::new(exp) }
 }
 
 pub(crate) fn and(lhs: Expr, rhs: Expr) -> Expr {
@@ -79,12 +77,31 @@ pub(crate) fn tdef(function: &str, param: &str, expr: Expr) -> Def {
     }
 }
 
-/// an `@phoneme`-decorated output def: a row that *does* join the exactly-one check.
-/// `label` is the output phoneme and may differ from the function's own name.
-#[allow(dead_code)] // consumed by the upcoming validity tests
+/// an `@phoneme`-decorated output def at copy 1: a row that *does* join the
+/// per-copy exactly-one check. `label` is the output phoneme and may differ
+/// from the function's own name.
+#[allow(dead_code)] // consumed by the validity tests
 pub(crate) fn odef(label: &str, function: &str, param: &str, expr: Expr) -> Def {
     Def {
-        kind: DefKind::Output(label.into()),
+        kind: DefKind::Output {
+            label: label.into(),
+            copy: 1,
+        },
+        function: function.into(),
+        params: vec![param.into()],
+        expr,
+    }
+}
+
+/// an `@phoneme:copy`-decorated output def: like `odef`, but evaluated at the
+/// given copy-set index.
+#[allow(dead_code)] // consumed by the copy-set tests
+pub(crate) fn odef_copy(label: &str, copy: usize, function: &str, param: &str, expr: Expr) -> Def {
+    Def {
+        kind: DefKind::Output {
+            label: label.into(),
+            copy,
+        },
         function: function.into(),
         params: vec![param.into()],
         expr,

@@ -62,40 +62,53 @@ impl Table {
         }
     }
 
-    /// reconstructs the output word
-    /// errors if a position has zero or several true output defs.
+    /// reconstructs the output word.
+    ///
+    /// each input position emits a chunk, read copy by copy over the copy set
+    /// (inferred as `1..=max(copy)` over all output defs, at least copy 1):
+    /// the unique output phoneme true at that (position, copy), if any, is
+    /// appended. A position emits nothing in a copy where no def is true
+    /// (deletion — including labels never declared at that copy, which are
+    /// implicitly ⊥ everywhere); several true defs in one copy is an error.
     pub fn output_word(&self) -> Result<Vec<String>, EvalError> {
-        let output_defs: Vec<(&str, &str)> = self
+        let output_defs: Vec<(&str, &str, usize)> = self
             .defs
             .iter()
             .filter_map(|(function, kind)| match kind {
-                DefKind::Output(label) => Some((function.as_str(), label.as_str())),
+                DefKind::Output { label, copy } => Some((function.as_str(), label.as_str(), *copy)),
                 _ => None,
             })
             .collect();
 
+        // the copy set is inferred from the defs themselves
+        let max_copy = output_defs.iter().map(|(_, _, c)| *c).max().unwrap_or(1);
+
         let mut word = Vec::with_capacity(self.num_columns);
         for pos in 0..self.num_columns {
-            let true_labels: Vec<&str> = output_defs
-                .iter()
-                .filter(|(function, _)| {
-                    let key = CacheKey {
-                        function: (*function).to_string(),
-                        args: vec![Value::Pos(pos)],
-                    };
-                    self.results.get(&key) == Some(&Value::Bool(true))
-                })
-                .map(|(_, label)| *label)
-                .collect();
+            for copy in 1..=max_copy {
+                let true_labels: Vec<&str> = output_defs
+                    .iter()
+                    .filter(|(_, _, c)| *c == copy)
+                    .filter(|(function, _, _)| {
+                        let key = CacheKey {
+                            function: (*function).to_string(),
+                            args: vec![Value::Pos(pos)],
+                        };
+                        self.results.get(&key) == Some(&Value::Bool(true))
+                    })
+                    .map(|(_, label, _)| *label)
+                    .collect();
 
-            match true_labels.len() {
-                0 => return Err(EvalError::NoOutputPhoneme { pos }),
-                1 => word.push(true_labels[0].to_string()),
-                _ => {
-                    return Err(EvalError::AmbiguousOutputPhoneme {
-                        pos,
-                        labels: true_labels.iter().map(|l| l.to_string()).collect(),
-                    });
+                match true_labels.len() {
+                    0 => {} // empty chunk: deletion at this (position, copy)
+                    1 => word.push(true_labels[0].to_string()),
+                    _ => {
+                        return Err(EvalError::AmbiguousOutputPhoneme {
+                            pos,
+                            copy,
+                            labels: true_labels.iter().map(|l| l.to_string()).collect(),
+                        });
+                    }
                 }
             }
         }
@@ -127,8 +140,15 @@ impl Table {
             };
             match kind {
                 DefKind::Debug => debug_rows.push((function.clone(), row)),
-                DefKind::Output(label) => {
-                    output_rows.push((format!("{function} @{label}"), row))
+                DefKind::Output { label, copy } => {
+                    // copy-1 rows keep the bare `@label` form; higher copies
+                    // show their index so the table stays unambiguous
+                    let name = if *copy > 1 {
+                        format!("{function} @{label}:{copy}")
+                    } else {
+                        format!("{function} @{label}")
+                    };
+                    output_rows.push((name, row))
                 }
                 DefKind::Hidden => {}
             }
@@ -184,7 +204,7 @@ impl Table {
 mod tests {
     use super::*;
     use crate::eval::eval_program;
-    use crate::test_util::{app, def, lit, odef, tdef, var};
+    use crate::test_util::{app, def, lit, odef, odef_copy, tdef, var};
 
     /// evaluates `defs` over `word` and builds the table
     fn table_of(defs: Vec<crate::parser::Def>, word: &str) -> Table {
@@ -232,13 +252,15 @@ mod tests {
     }
 
     #[test]
-    fn zero_true_output_defs_is_an_error() {
+    fn zero_true_output_defs_is_an_empty_chunk() {
+        // with copy sets, a position with no true output def emits nothing
+        // (deletion) instead of erroring
         let defs = vec![def("a", &["x"], lit(true)), odef("o", "o", "x", lit(false))];
         let table = table_of(defs, "ab");
-        match table.output_word() {
-            Err(EvalError::NoOutputPhoneme { pos: 0 }) => {}
-            other => panic!("expected NoOutputPhoneme at pos 0, got {other:?}"),
-        }
+        assert_eq!(
+            table.output_word().expect("valid output"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -250,7 +272,11 @@ mod tests {
         ];
         let table = table_of(defs, "a");
         match table.output_word() {
-            Err(EvalError::AmbiguousOutputPhoneme { pos: 0, labels }) => {
+            Err(EvalError::AmbiguousOutputPhoneme {
+                pos: 0,
+                copy: 1,
+                labels,
+            }) => {
                 assert_eq!(labels.len(), 2);
                 assert!(labels.contains(&"o1".to_string()));
                 assert!(labels.contains(&"o2".to_string()));
@@ -262,13 +288,13 @@ mod tests {
     #[test]
     fn fish_is_not_true() {
         // `p` (predecessor) returns fish at position 0, so the output def is
-        // neither true nor false there -> no output phoneme
+        // neither true nor false there -> the position emits nothing
         let defs = vec![odef("o", "o", "x", app("P", vec![var("x")]))];
         let table = table_of(defs, "a");
-        assert!(matches!(
-            table.output_word(),
-            Err(EvalError::NoOutputPhoneme { pos: 0 })
-        ));
+        assert_eq!(
+            table.output_word().expect("valid output"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -281,10 +307,83 @@ mod tests {
         let table = table_of(defs, "a");
         // only `o` is an output def; it's false, so no phoneme — the debug
         // def being true must not count
-        assert!(matches!(
-            table.output_word(),
-            Err(EvalError::NoOutputPhoneme { pos: 0 })
-        ));
+        assert_eq!(
+            table.output_word().expect("valid output"),
+            Vec::<String>::new()
+        );
+    }
+
+    // --- copy sets ---
+
+    #[test]
+    fn output_word_chunks_by_copy_within_each_position() {
+        // copy 1 emits `a` at every position; copy 2 emits `t` only where the
+        // input is `a` — so each `a` becomes a two-symbol chunk "at"
+        let defs = vec![
+            odef("a", "a1", "x", app("a", vec![var("x")])),
+            odef_copy("t", 2, "t2", "x", app("a", vec![var("x")])),
+        ];
+        let table = table_of(defs, "aa");
+        assert_eq!(
+            table.output_word().expect("valid output"),
+            vec!["a", "t", "a", "t"]
+        );
+    }
+
+    #[test]
+    fn undeclared_labels_are_implicitly_false_at_every_copy() {
+        // only copy 1 is declared, so copy 2 doesn't exist in the inferred
+        // copy set (max copy = 1): output is the copy-1 rows alone
+        let defs = vec![odef("a", "a1", "x", app("a", vec![var("x")]))];
+        let table = table_of(defs, "ab");
+        assert_eq!(table.output_word().expect("valid output"), vec!["a"]);
+    }
+
+    #[test]
+    fn copy_set_is_inferred_from_the_max_copy_index() {
+        // only a copy-2 def exists: the inferred copy set is {1, 2}, copy 1
+        // emits nothing anywhere (deletion), copy 2 emits `b`
+        let defs = vec![odef_copy("b", 2, "b2", "x", app("b", vec![var("x")]))];
+        let table = table_of(defs, "ab");
+        assert_eq!(table.output_word().expect("valid output"), vec!["b"]);
+    }
+
+    #[test]
+    fn deletion_mid_word() {
+        // `a` survives, `b` is simply not declared -> deleted
+        let defs = vec![odef("a", "a1", "x", app("a", vec![var("x")]))];
+        let table = table_of(defs, "bab");
+        assert_eq!(table.output_word().expect("valid output"), vec!["a"]);
+    }
+
+    #[test]
+    fn ambiguity_within_one_copy_is_an_error() {
+        // both copy-1 defs are true at position 0
+        let defs = vec![
+            odef("o1", "o1", "x", lit(true)),
+            odef("o2", "o2", "x", lit(true)),
+            odef_copy("o3", 2, "o3", "x", lit(true)),
+        ];
+        let table = table_of(defs, "a");
+        match table.output_word() {
+            Err(EvalError::AmbiguousOutputPhoneme {
+                pos: 0,
+                copy: 1,
+                labels,
+            }) => assert_eq!(labels.len(), 2),
+            other => panic!("expected AmbiguousOutputPhoneme at copy 1, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn several_true_defs_across_copies_is_not_ambiguous() {
+        // one true def per copy is exactly the insertion case, not an error
+        let defs = vec![
+            odef("a", "a1", "x", lit(true)),
+            odef_copy("t", 2, "t2", "x", lit(true)),
+        ];
+        let table = table_of(defs, "a");
+        assert_eq!(table.output_word().expect("valid output"), vec!["a", "t"]);
     }
 
     // --- render layout ---
@@ -344,6 +443,23 @@ mod tests {
         let lines: Vec<&str> = rendered.lines().collect();
         assert_eq!(lines.len(), 3); // header, separator, one output row
         assert_eq!(lines[2], "oa @oa | ⊤ ");
+    }
+
+    #[test]
+    fn render_shows_copy_index_only_above_one() {
+        // copy-1 rows keep the bare `@label` form; copy-2 rows show `@label:2`
+        let defs = vec![
+            odef("a", "a1", "x", lit(true)),
+            odef_copy("t", 2, "t2", "x", lit(true)),
+        ];
+        let table = table_of(defs, "a");
+        let rendered = table.render();
+        let lines: Vec<&str> = rendered.lines().collect();
+        // header, separator, two output rows; the name column is padded to
+        // the widest name ("t2 @t:2")
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[2], "  a1 @a | ⊤ ");
+        assert_eq!(lines[3], "t2 @t:2 | ⊤ ");
     }
 
     #[test]

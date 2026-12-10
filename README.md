@@ -7,7 +7,7 @@
 - [x] update DSL to handle and/or/not syntactic sugar
 - [ ] have function decorators for output
 - [ ] check validity of outputted model
-- [ ] handle copy sets
+- [x] handle copy sets
 - [ ] run against testcases
 - [ ] handle features
 

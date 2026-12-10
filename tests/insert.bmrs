@@ -1,0 +1,6 @@
+-- insert `t` after every `a`, using copy set {1, 2}
+-- copy 1 emits the input symbols faithfully; copy 2 emits `t` after each `a`,
+-- so every `a` position becomes a two-symbol chunk and every `b` a one-symbol one.
+let @a a1(x) = a(x)
+let @b b1(x) = b(x)
+let @t:2 t2(x) = a(x)

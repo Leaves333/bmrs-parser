@@ -37,6 +37,14 @@ pub enum Token {
     /// output/debug marker: `let @ f(x) = ...` or `let @a f(x) = ...`
     #[token("@")]
     At,
+    /// copy-set separator in the output decorator: `let @a:2 f(x) = ...`
+    #[token(":")]
+    Colon,
+    /// copy index after `:` in the output decorator: one or more ascii digits.
+    /// ids like `a2` still lex as a single ident (longer match wins), so this
+    /// token only appears where an ident can't start.
+    #[regex(r"[0-9]+", |lex| lex.slice().to_string())]
+    Number(String),
     /// identifiers start with an alphabetical char (unicode letters count),
     /// then can be any string of alphanumeric + underscore + prime
     #[regex(r"[\p{L}_][\p{L}\p{N}_']*", |lex| lex.slice().to_string())]
@@ -210,6 +218,60 @@ mod tests {
         );
     }
 
+    // --- copy-set decorator syntax: `@a:2` ---
+
+    #[test]
+    fn copy_suffix_lexes_as_colon_and_number() {
+        assert_eq!(
+            toks("a:2"),
+            [Ident("a".into()), Colon, Number("2".into()), EOF]
+        );
+        // whitespace around the colon is irrelevant
+        assert_eq!(
+            toks("a : 12"),
+            [Ident("a".into()), Colon, Number("12".into()), EOF]
+        );
+    }
+
+    #[test]
+    fn decorator_with_copy_suffix_lexes() {
+        assert_eq!(
+            toks("let @a:2 a2(x) = a(x)"),
+            [
+                Let,
+                At,
+                Ident("a".into()),
+                Colon,
+                Number("2".into()),
+                Ident("a2".into()),
+                LeftParen,
+                Ident("x".into()),
+                RightParen,
+                Equals,
+                Ident("a".into()),
+                LeftParen,
+                Ident("x".into()),
+                RightParen,
+                EOF,
+            ]
+        );
+    }
+
+    #[test]
+    fn digits_inside_idents_still_win_over_number() {
+        // the ident regex matches `a2` as one token (longer match)
+        assert_eq!(toks("a2"), [Ident("a2".into()), EOF]);
+        assert_eq!(toks("Foo9_bar"), [Ident("Foo9_bar".into()), EOF]);
+    }
+
+    #[test]
+    fn leading_digits_lex_as_number_then_ident() {
+        // an ident can't start with a digit, so `2abc` splits
+        assert_eq!(toks("2abc"), [Number("2".into()), Ident("abc".into()), EOF]);
+        // multi-digit runs stay together
+        assert_eq!(toks("123"), [Number("123".into()), EOF]);
+    }
+
     #[test]
     fn whitespace_kinds_are_skipped() {
         assert_eq!(
@@ -328,6 +390,8 @@ mod tests {
                 Equals => assert_eq!(text, "="),
                 Comma => assert_eq!(text, ","),
                 At => assert_eq!(text, "@"),
+                Colon => assert_eq!(text, ":"),
+                Number(s) => assert_eq!(text, s),
                 Ident(s) => assert_eq!(text, s),
                 EOF => assert!(text.is_empty(), "EOF span at {:?} is not empty", st.span),
             }
@@ -418,7 +482,10 @@ mod tests {
             toks("ifあ then 変数"),
             [Ident("ifあ".into()), Then, Ident("変数".into()), EOF]
         );
-        assert_eq!(toks("if あ then 変数"), [If, Ident("あ".into()), Then, Ident("変数".into()), EOF]);
+        assert_eq!(
+            toks("if あ then 変数"),
+            [If, Ident("あ".into()), Then, Ident("変数".into()), EOF]
+        );
     }
 
     #[test]
@@ -438,10 +505,22 @@ mod tests {
         // U+3000 ideographic space, common in Japanese text
         assert_eq!(
             toks("let\u{3000}f(x)\u{3000}=\u{3000}true"),
-            [Let, Ident("f".into()), LeftParen, Ident("x".into()), RightParen, Equals, True, EOF]
+            [
+                Let,
+                Ident("f".into()),
+                LeftParen,
+                Ident("x".into()),
+                RightParen,
+                Equals,
+                True,
+                EOF
+            ]
         );
         // U+00A0 non-breaking space
-        assert_eq!(toks("a\u{00A0}and\u{00A0}b"), [Ident("a".into()), And, Ident("b".into()), EOF]);
+        assert_eq!(
+            toks("a\u{00A0}and\u{00A0}b"),
+            [Ident("a".into()), And, Ident("b".into()), EOF]
+        );
     }
 
     #[test]

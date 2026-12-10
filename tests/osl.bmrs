@@ -1,3 +1,4 @@
 -- osl variant of a -> b / b_
-let @a'(x) = if b'(P(x)) then false else a(x)
-let @b'(x) = if b'(P(x)) then true else b(x)
+-- output labels are `a` and `b`; the function names are a'/b'
+let @a a'(x) = if b'(P(x)) then false else a(x)
+let @b b'(x) = if b'(P(x)) then true else b(x)
