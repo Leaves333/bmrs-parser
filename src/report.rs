@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use unicode_width::UnicodeWidthStr;
 
@@ -14,89 +14,85 @@ fn center(s: &str) -> String {
     " ".repeat(pad.div_ceil(2)) + s + &" ".repeat(pad / 2)
 }
 
+/// one row-producing def with its computed per-position values
+struct Row {
+    function: String,
+    kind: DefKind,
+    values: Vec<Value>,
+}
+
 pub struct Table {
-    rows: HashMap<String, Vec<Value>>,
-    /// the value computed for each def at each position, keyed by function name
-    results: HashMap<CacheKey, Value>,
-    /// defs in program order, kept for output-word reconstruction
-    defs: Vec<(String, DefKind)>,
+    /// one row per row-producing def, in program order
+    rows: Vec<Row>,
     num_columns: usize,
 }
 
 impl Table {
     pub fn new(program: &Program, model: &StringModel, results: &HashMap<CacheKey, Value>) -> Self {
-        let row_defs: HashSet<_> = program
+        let rows = program
             .defs
             .iter()
             .filter(|def| def.kind.produces_row())
-            .map(|def| def.function.clone())
-            .collect();
-
-        let mut rows = HashMap::new();
-        for function in &row_defs {
-            let row = (0..model.len())
-                .map(|i| {
-                    let key = CacheKey {
-                        function: function.clone(),
-                        args: vec![Value::Pos(i)],
-                    };
-                    *results
-                        .get(&key)
-                        .expect("missing cached result for row-producing def")
-                })
-                .collect();
-            rows.insert(function.clone(), row);
-        }
-
-        let defs = program
-            .defs
-            .iter()
-            .map(|d| (d.function.clone(), d.kind.clone()))
+            .map(|def| {
+                let values = (0..model.len())
+                    .map(|i| {
+                        let key = CacheKey {
+                            function: def.function.clone(),
+                            args: vec![Value::Pos(i)],
+                        };
+                        *results
+                            .get(&key)
+                            .expect("missing cached result for row-producing def")
+                    })
+                    .collect();
+                Row {
+                    function: def.function.clone(),
+                    kind: def.kind.clone(),
+                    values,
+                }
+            })
             .collect();
 
         Self {
             rows,
-            defs,
             num_columns: model.len(),
-            results: results.clone(),
         }
     }
 
     /// reconstructs the output word.
     ///
-    /// each input position emits a chunk, read copy by copy over the copy set
-    /// (inferred as `1..=max(copy)` over all output defs, at least copy 1):
-    /// the unique output phoneme true at that (position, copy), if any, is
-    /// appended. A position emits nothing in a copy where no def is true
-    /// (deletion — including labels never declared at that copy, which are
-    /// implicitly ⊥ everywhere); several true defs in one copy is an error.
+    /// output is order-preserving:
+    /// for each position, output in order of copy sets.
+    /// copies where all defs are false correspond to an empty output.
+    /// several true defs in one copy are an error.
     pub fn output_word(&self) -> Result<Vec<String>, EvalError> {
-        let output_defs: Vec<(&str, &str, usize)> = self
-            .defs
-            .iter()
-            .filter_map(|(function, kind)| match kind {
-                DefKind::Output { label, copy } => Some((function.as_str(), label.as_str(), *copy)),
-                _ => None,
-            })
-            .collect();
+        // partition output rows by copy index once, so each (position, copy)
+        // cell only inspects the rows that can actually match
+        let mut by_copy: HashMap<usize, Vec<(&str, &Vec<Value>)>> = HashMap::new();
+        for row in &self.rows {
+            if let DefKind::Output { label, copy } = &row.kind {
+                by_copy
+                    .entry(*copy)
+                    .or_default()
+                    .push((label.as_str(), &row.values));
+            }
+        }
 
         // the copy set is inferred from the defs themselves
-        let max_copy = output_defs.iter().map(|(_, _, c)| *c).max().unwrap_or(1);
+        let max_copy = by_copy.keys().copied().max().unwrap_or(1);
 
         let mut word = Vec::with_capacity(self.num_columns);
         for pos in 0..self.num_columns {
             for copy in 1..=max_copy {
-                let true_labels: Vec<&str> = output_defs
+                // plain Vec indexing into precomputed rows — no cache keys,
+                // no hashing
+                let true_labels: Vec<&str> = by_copy
+                    .get(&copy)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
                     .iter()
-                    .filter(|(_, _, c)| *c == copy)
-                    .filter(|(function, _, _)| {
-                        let key = CacheKey {
-                            function: (*function).to_string(),
-                            args: vec![Value::Pos(pos)],
-                        };
-                        self.results.get(&key) == Some(&Value::Bool(true))
-                    })
-                    .map(|(_, label, _)| *label)
+                    .filter(|(_, values)| values.get(pos) == Some(&Value::Bool(true)))
+                    .map(|(label, _)| *label)
                     .collect();
 
                 match true_labels.len() {
@@ -119,45 +115,49 @@ impl Table {
         print!("{}", self.render());
     }
 
-    /// renders the truth table: header, then the debug (`@`-bare) rows,
-    /// a separator, then the output (`@label`) rows. Output rows display
-    /// their phoneme label as `function @label`.
     pub fn render(&self) -> String {
         // NOTE: renders a table like
-        //     | 1  2  3  4 ... 12 13
-        // ----|------------   ------
-        //  a' | T  T  T  F
-        // bar | F  T  F  F
-        // ----|------------   ------
+        //      | 1  2  3  4 ... 12 13
+        // -----|------------   ------
+        //   a' | T  T  T  F
+        //  bar | F  T  F  F
+        // -----|------------   ------
         // o @a | T  F  T  F
 
-        // section the row-producing defs by kind, with a display name each
+        // section the rows by kind, with a display name each
         let mut debug_rows: Vec<(String, &Vec<Value>)> = Vec::new();
-        let mut output_rows: Vec<(String, &Vec<Value>)> = Vec::new();
-        for (function, kind) in &self.defs {
-            let Some(row) = self.rows.get(function) else {
-                continue;
-            };
-            match kind {
-                DefKind::Debug => debug_rows.push((function.clone(), row)),
+        let mut output_rows: Vec<(String, &str, &Vec<Value>, usize)> = Vec::new();
+        for row in &self.rows {
+            match &row.kind {
+                DefKind::Debug => debug_rows.push((row.function.clone(), &row.values)),
                 DefKind::Output { label, copy } => {
-                    // copy-1 rows keep the bare `@label` form; higher copies
-                    // show their index so the table stays unambiguous
-                    let name = if *copy > 1 {
-                        format!("{function} @{label}:{copy}")
-                    } else {
-                        format!("{function} @{label}")
-                    };
-                    output_rows.push((name, row))
+                    output_rows.push((row.function.clone(), label, &row.values, *copy))
                 }
                 DefKind::Hidden => {}
             }
         }
+
+        let max_copy = output_rows
+            .iter()
+            .map(|&(_, _, _, copy)| copy)
+            .max()
+            .unwrap_or(1);
+        let mut output_rows: Vec<(String, &Vec<Value>)> = output_rows
+            .into_iter()
+            .map(|(function, label, values, copy)| {
+                let name = if max_copy > 1 {
+                    format!("{function} @{label}:{copy}")
+                } else {
+                    format!("{function} @{label}")
+                };
+                (name, values)
+            })
+            .collect();
         debug_rows.sort_by(|a, b| a.0.cmp(&b.0));
         output_rows.sort_by(|a, b| a.0.cmp(&b.0));
 
-        // shared name-column width so both sections align (display width,
-        // so CJK names measure 2 columns per char)
+        // shared name-column width so both sections align
+        // (display width, so CJK names measure 2 columns per char)
         let max_name_len = debug_rows
             .iter()
             .chain(output_rows.iter())
@@ -446,8 +446,9 @@ mod tests {
     }
 
     #[test]
-    fn render_shows_copy_index_only_above_one() {
-        // copy-1 rows keep the bare `@label` form; copy-2 rows show `@label:2`
+    fn render_shows_copy_index_on_all_rows_when_multi_copy() {
+        // when the copy set has more than one member, every copy shows its
+        // index, including copy 1
         let defs = vec![
             odef("a", "a1", "x", lit(true)),
             odef_copy("t", 2, "t2", "x", lit(true)),
@@ -456,9 +457,9 @@ mod tests {
         let rendered = table.render();
         let lines: Vec<&str> = rendered.lines().collect();
         // header, separator, two output rows; the name column is padded to
-        // the widest name ("t2 @t:2")
+        // the widest name ("a1 @a:1" == "t2 @t:2")
         assert_eq!(lines.len(), 4);
-        assert_eq!(lines[2], "  a1 @a | ⊤ ");
+        assert_eq!(lines[2], "a1 @a:1 | ⊤ ");
         assert_eq!(lines[3], "t2 @t:2 | ⊤ ");
     }
 

@@ -40,9 +40,7 @@ pub enum Token {
     /// copy-set separator in the output decorator: `let @a:2 f(x) = ...`
     #[token(":")]
     Colon,
-    /// copy index after `:` in the output decorator: one or more ascii digits.
-    /// ids like `a2` still lex as a single ident (longer match wins), so this
-    /// token only appears where an ident can't start.
+    /// copy index after `:` in the output decorator
     #[regex(r"[0-9]+", |lex| lex.slice().to_string())]
     Number(String),
     /// identifiers start with an alphabetical char (unicode letters count),

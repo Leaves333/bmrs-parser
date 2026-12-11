@@ -14,9 +14,9 @@ pub enum DefKind {
     /// output truth table row, but not an output phoneme
     Debug,
     /// output truth table row, and check this as an output phoneme.
-    /// `copy` is the copy-set index (1-based) this phoneme is evaluated at;
-    /// unsuffixed `@a` defs are copy 1. The copy set is inferred as
-    /// `1..=max(copy)` over all output defs.
+    /// `copy` is the copy-set index (1-based) this phoneme is evaluated at.
+    /// unsuffixed `@a` defs are copy 1.
+    /// copy set is inferred as `{ 1..=max(copy) }` over all output defs.
     Output { label: String, copy: usize },
 }
 

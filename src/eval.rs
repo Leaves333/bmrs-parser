@@ -188,9 +188,8 @@ impl StringModel {
     }
 }
 
-/// collects every single-char function name referenced by the program's
-/// definitions — these are the `is symbol` predicates the program may call.
-/// `S` and `P` are excluded; they are always bound as successor/predecessor.
+/// collects every single-char function name referenced by the program's definitions.
+/// `S` and `P` are excluded and are bound as successor / predecessor.
 fn referenced_symbols(defs: &Vec<Def>) -> Vec<char> {
     fn walk(expr: &Expr, out: &mut Vec<char>) {
         match expr {
@@ -454,7 +453,7 @@ pub fn eval_program(
 
     // evaluate all functions
     for def in &program.defs {
-        // only evaluate defs that produce a truth-table row (`@`-marked ones)
+        // only evaluate defs that produce a truth-table row
         if !def.kind.produces_row() {
             continue;
         }
