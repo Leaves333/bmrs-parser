@@ -1,0 +1,21 @@
+-- Indonesian-style nasal fusion (Chandlee & Jardine 2021, §4, ex. 39–40):
+-- a nasal undergoes place assimilation before a following voiceless
+-- obstruent, and the obstruent itself deletes after the nasal (the NC
+-- structure blocks output). Assimilation is defined over the input, so it
+-- applies even where the triggering obstruent deletes — compare
+-- /məNpilih/ → [məmilih] 'to choose'.
+-- inventory: a, n, m, ŋ (velar nasal), p, t, k
+
+let nas(y) = n(y) or m(y)
+
+-- n → m before p, n → ŋ before k; coronal n stays before t
+let @n n'(x) = if p(S(x)) or k(S(x)) then false else n(x)
+let @m m'(x) = if n(x) and p(S(x)) then true else m(x)
+let @ŋ ŋ'(x) = if n(x) and k(S(x)) then true else ŋ(x)
+
+-- voiceless obstruents delete after a nasal
+let @p p'(x) = if nas(P(x)) then false else p(x)
+let @t t'(x) = if nas(P(x)) then false else t(x)
+let @k k'(x) = if nas(P(x)) then false else k(x)
+
+let @a a'(x) = a(x)

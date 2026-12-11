@@ -1,0 +1,24 @@
+-- Rhotic dissimilation (Georgian, Yolyan 2025, ex. 2.3): `r` becomes `l`
+-- when another `r` occurs to the left, but the change is blocked by an
+-- intervening `l`. The trigger is non-local (it can be several syllables
+-- away), so `rbefore` walks leftward recursively. Compare kimi-uri →
+-- [kimiuri] vs. gmir-uli → [gmiruli] vs. *kiraluri (blocked by l).
+-- inventory: a, g, i, k, l, m, n, r, s, u, v
+
+-- is there an `r` at y or to the left of y, with no `l` in between?
+let rleft(y) = if l(y) then false else if r(y) then true else rleft(P(y))
+
+-- ...strictly to the left of x?
+let rbefore(x) = rleft(P(x))
+
+let @r r'(x) = if rbefore(x) then false else r(x)
+let @l l'(x) = if r(x) and rbefore(x) then true else l(x)
+let @a a'(x) = a(x)
+let @g g'(x) = g(x)
+let @i i'(x) = i(x)
+let @k k'(x) = k(x)
+let @m m'(x) = m(x)
+let @n n'(x) = n(x)
+let @s s'(x) = s(x)
+let @u u'(x) = u(x)
+let @v v'(x) = v(x)

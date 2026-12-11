@@ -1,0 +1,29 @@
+-- Backness vowel harmony with a first-vowel source, mirroring the BMRS
+-- analysis of Turkish/Hungarian harmony in Nelson & Bakovic (the `initv`/`g`
+-- pair is ex. 12 there). The suffix vowel is an unspecified placeholder `V`
+-- that surfaces as `o` when the first vowel of the word is back (`o`, `u`)
+-- and as `e` when it is front (`e`, `i`).
+-- inventory: vowels e, i, o, u; consonants k, t, p; placeholder V
+
+-- A user-defined function applied to a boundary position (⋊/⋉) automatically
+-- evaluates to false, so `not everywhere(P(x))` holds exactly at the first
+-- position; this is how `g` detects the string-initial element.
+let everywhere(y) = true
+
+let syl(y) = e(y) or i(y) or o(y) or u(y) or V(y)
+let back(y) = o(y) or u(y)
+
+-- (12) identify the first vowel of the string
+let g(x) = if not everywhere(P(x)) then true else if syl(P(x)) then false else g(P(x))
+let initv(x) = if syl(x) then g(x) else false
+
+-- is the first vowel of the string back?
+let firstback(x) = if initv(x) then back(x) else firstback(P(x))
+
+let @e e'(x) = e(x) or (V(x) and not firstback(x))
+let @i i'(x) = i(x)
+let @o o'(x) = o(x) or (V(x) and firstback(x))
+let @u u'(x) = u(x)
+let @k k'(x) = k(x)
+let @t t'(x) = t(x)
+let @p p'(x) = p(x)

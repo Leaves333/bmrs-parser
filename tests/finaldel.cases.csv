@@ -1,0 +1,7 @@
+# word-final s deletion; only the final s deletes, non-final s is faithful
+kas, ka
+kasa, kasa
+sas, sa
+sasa, sasa
+# a word-final cluster loses only its last member
+kass, kas

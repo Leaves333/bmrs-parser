@@ -1,0 +1,9 @@
+-- Word-final `s` deletion (cf. loss of final -s in several varieties).
+-- The DSL has no direct "is last position" predicate, but a user-defined
+-- function applied to a boundary position (⋊/⋉) automatically evaluates to
+-- false, so `not everywhere(S(x))` holds exactly at the word's last position.
+let everywhere(y) = true
+
+let @k k'(x) = k(x)
+let @a a'(x) = a(x)
+let @s s'(x) = if not everywhere(S(x)) then false else s(x)

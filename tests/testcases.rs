@@ -37,6 +37,32 @@ fn isl_program_models_its_testcases() {
     }
 }
 
+/// phonological-process fixtures: (program stem, expected case count)
+const PROCESS_FIXTURES: &[(&str, usize)] = &[
+    ("fusion", 7),
+    ("finaldel", 5),
+    ("epenth", 5),
+    ("harmony", 9),
+    ("dissim", 5),
+];
+
+#[test]
+fn phonological_processes_are_modeled() {
+    for (stem, expected_count) in PROCESS_FIXTURES {
+        let toks = lexer::tokenize(&fixture(&format!("{stem}.bmrs"))).expect("lex error");
+        let prog = parser::Parser::new(toks).parse().expect("parse error");
+
+        let cases = testcases::parse_cases(&fixture(&format!("{stem}.cases.csv")))
+            .expect("valid testcase file");
+        assert_eq!(cases.len(), *expected_count, "{stem} case count");
+
+        for case in &cases {
+            let actual = run_case(&prog, case).expect("valid output").concat();
+            assert_eq!(actual, case.expected, "{stem} case {case} failed");
+        }
+    }
+}
+
 #[test]
 fn failing_case_is_detected() {
     let toks = lexer::tokenize(&fixture("isl.bmrs")).expect("lex error");

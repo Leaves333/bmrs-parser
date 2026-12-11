@@ -1,0 +1,14 @@
+-- Cluster epenthesis: insert `i` between two consonants (cf. the copy-set
+-- machinery in Yolyan 2025, §3.4, and Bhaskar et al. 2020; the paper's
+-- illustrative map there is ∅ → b / a a).
+-- copy 1 copies the input faithfully; copy 2 emits `i` at a consonant that
+-- is immediately followed by another consonant.
+let cons(y) = k(y) or t(y) or p(y)
+
+let @a a'(x) = a(x)
+let @i i'(x) = i(x)
+let @k k'(x) = k(x)
+let @t t'(x) = t(x)
+let @p p'(x) = p(x)
+
+let @i:2 i2(x) = cons(x) and cons(S(x))
