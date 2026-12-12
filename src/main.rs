@@ -28,7 +28,7 @@ fn main() {
     let program_source =
         String::from_utf8(bytes).expect("invalid UTF-8 formatting in program text");
 
-    println!("program source:\n{program_source}");
+    // println!("program source:\n{program_source}");
 
     let tokens = lexer::tokenize(&program_source)
         .unwrap_or_else(|e| panic!("invalid program: encountered lexing error\n{e:?}"));
@@ -49,7 +49,7 @@ fn main() {
 
 fn run_single(program: &parser::Program, source: &std::path::Path, input: &str) {
     println!(
-        "running program with source:{} input:{}",
+        "running program with source:{} input:{}\n",
         source.display(),
         input,
     );
@@ -60,6 +60,8 @@ fn run_single(program: &parser::Program, source: &std::path::Path, input: &str) 
 
     let table = Table::new(program, &model, &results);
     table.print();
+
+    println!();
 
     // the truth table always prints, even if the output word is invalid
     match table.output_word() {
